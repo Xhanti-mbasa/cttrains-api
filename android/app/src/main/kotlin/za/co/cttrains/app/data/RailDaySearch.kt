@@ -42,7 +42,18 @@ suspend fun TrainRepository.searchDay(from: String, to: String, date: String, so
     return DayResult(RailDay.merge(pages), if (fetchedAt == Long.MAX_VALUE) System.currentTimeMillis() else fetchedAt, fares, sourceId, offline, pages.size, slot == null)
 }
 
-data class BoardResult(val station: String, val date: String, val departures: List<StationDeparture>, val checked: List<String>, val failed: List<String>, val fetchedAt: Long, val offline: Boolean)
+data class BoardResult(
+    val station: String,
+    val date: String,
+    val sourceId: String,
+    val departures: List<StationDeparture>,
+    val checked: List<String>,
+    val failed: List<String>,
+    val incomplete: List<String>,
+    val loadedAt: Long,
+    val fetchedAt: Long,
+    val offline: Boolean,
+)
 
 /**
  * Trains leaving [station] between [start] and [until], found by asking for trips to each line end
@@ -51,16 +62,18 @@ data class BoardResult(val station: String, val date: String, val departures: Li
 suspend fun TrainRepository.stationBoard(station: String, catalog: StationCatalog, date: String, sourceId: String,
     start: String, until: String, pagesPerEnd: Int = 3, stopWhen: (List<StationDeparture>) -> Boolean = { false }): BoardResult {
     val journeys = mutableListOf<Journey>()
-    val checked = mutableListOf<String>(); val failed = mutableListOf<String>()
+    val checked = mutableListOf<String>(); val failed = mutableListOf<String>(); val incomplete = mutableListOf<String>()
     var fetchedAt = Long.MAX_VALUE; var offline = false
     for (end in StationBoard.destinations(station, catalog.stations)) {
         try {
             val day = searchDay(station, end, date, sourceId, start, pagesPerEnd, until)
             journeys += day.journeys; checked += end
+            if (!day.complete) incomplete += end
             fetchedAt = minOf(fetchedAt, day.fetchedAt); offline = offline || day.offline
         } catch (e: Exception) { if (e is CancellationException) throw e; failed += end }
         if (stopWhen(StationBoard.departures(station, journeys))) break
     }
-    return BoardResult(station, date, StationBoard.departures(station, journeys), checked, failed,
-        if (fetchedAt == Long.MAX_VALUE) System.currentTimeMillis() else fetchedAt, offline)
+    val loadedAt = System.currentTimeMillis()
+    return BoardResult(station, date, sourceId, StationBoard.departures(station, journeys), checked, failed, incomplete,
+        loadedAt, if (fetchedAt == Long.MAX_VALUE) loadedAt else fetchedAt, offline)
 }

@@ -33,7 +33,9 @@ fun LabStationScreen(state: TrainState, board: StationBoardState, model: Station
     var number by rememberSaveable { mutableStateOf("") }
     var wholeDay by rememberSaveable { mutableStateOf(false) }
     val sourceId = state.preferences.sourceId
-    LaunchedEffect(station, state.catalog) { if (station.isNotBlank()) model.load(station, state.catalog, sourceId) }
+    LaunchedEffect(station, state.catalog, sourceId) {
+        if (station.isNotBlank()) model.load(station, state.catalog, sourceId)
+    }
 
     LazyColumn(Modifier.fillMaxSize().background(c.ground).testTag("lab-station"), contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
