@@ -28,7 +28,7 @@ ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 android {
     namespace = "za.co.cttrains.app"
     compileSdk {
-        version = release(37) { minorApiLevel = 0 }
+        version = release(37) { minorApiLevel = 1 }
     }
     defaultConfig {
         applicationId = if (experimentalEdition) "za.co.cttrains.app.experimental" else "za.co.cttrains.app"

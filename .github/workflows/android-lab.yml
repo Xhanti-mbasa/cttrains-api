@@ -34,7 +34,7 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           cmdline-tools-version: 14742923
-          packages: "platform-tools platforms;android-37.0 build-tools;35.0.0 build-tools;36.0.0"
+          packages: "platform-tools platforms;android-37.1 build-tools;35.0.0 build-tools;36.0.0"
           log-accepted-android-sdk-licenses: false
       - uses: gradle/actions/setup-gradle@v4
       - name: Regular edition still builds and passes core tests and lint
@@ -83,7 +83,7 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           cmdline-tools-version: 14742923
-          packages: "platform-tools platforms;android-37.0 build-tools;35.0.0 build-tools;36.0.0"
+          packages: "platform-tools platforms;android-37.1 build-tools;35.0.0 build-tools;36.0.0"
           log-accepted-android-sdk-licenses: false
       - uses: gradle/actions/setup-gradle@v4
       - name: Reclaim disk space for the Android emulator
