@@ -69,4 +69,37 @@ MONDAYS TO FRIDAYS EFFECTIVE DATE: 2026/09/28 TIMETABLE NUMBER: 0030 01
         assertNull(result.alight)
     }
 
+    @Test fun intermediatePlacesKeepOnlyTheThroughTripInTheSearchDirection() {
+        val date=java.time.LocalDate.parse("2026-10-02")
+        val origin=GeoPoint(-33.997,18.702)
+        val destination=GeoPoint(-33.929,18.448)
+        val route=doc.copy(id="009801", title="BLUEDOWNS-CAPE TOWN")
+        val unrelated=doc.copy(id="021001", title="ALEXANDRA HOSP-ELECTRIC CITY")
+        val routeShape=BusShape("survey-a", "ELECTRIC CITY to CITY GOLDEN ACRE D LANE",
+            listOf(GeoPoint(-34.00,18.71),origin,destination,GeoPoint(-33.922,18.426)),"Survey fixture")
+        val otherShape=BusShape("survey-b", "ELECTRIC CITY to ALEXANDRA HOSP",
+            listOf(origin,GeoPoint(-33.923,18.51)),"Survey fixture")
+        val snapshot=BusSnapshot(TransportService.GOLDEN_ARROW,1,listOf(unrelated,route),emptyList(),listOf(otherShape,routeShape),emptyList(),"")
+        val match=BusDiscovery.goldenCandidates(snapshot,origin,destination,date,500.0).single()
+        assertEquals(route,match.document)
+        val start=BusCall("electriccity","Electric City","06:10")
+        val intermediate=BusCall("mowbray","Mowbray","07:10")
+        val city=BusCall("capetown","Cape Town","07:30")
+        val end=BusCall("waterfront","Waterfront","07:50")
+        val trips=listOf(
+            BusTrip("through","009801","city","Friday",listOf(start,intermediate,city,end)),
+            BusTrip("short-turn","009801","mowbray","Friday",listOf(start,intermediate)),
+            BusTrip("reverse","009802","blue downs","Friday",listOf(city.copy(time="06:20"),start.copy(time="07:40"))),
+        )
+        val table=BusTimetable(TransportService.GOLDEN_ARROW,route,"Friday",1,trips)
+        val result=BusDiscovery.goldenMatches(table,"On Blue Downs Way after Hindle","Woodstock",date,"06:30",match).single()
+        assertEquals("through",result.journey.trip.id)
+        assertEquals("Waterfront",result.journey.trip.calls.last().name)
+        assertEquals("Cape Town",result.journey.arrival.name)
+        assertFalse(result.boardingTimePublished)
+        assertFalse(result.alightingTimePublished)
+        assertTrue(BusDiscovery.goldenMatches(table,"On Blue Downs Way after Hindle","Woodstock",date,"07:31",match).isEmpty())
+        assertTrue(BusDiscovery.goldenMatches(table,"On Blue Downs Way after Hindle","Woodstock",date,"06:30").isEmpty())
+    }
+
 }

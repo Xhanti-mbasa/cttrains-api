@@ -18,7 +18,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -31,8 +30,8 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import za.co.cttrains.app.FeatureState
+import za.co.cttrains.app.BuildConfig
 import za.co.cttrains.app.FeatureViewModel
-import za.co.cttrains.app.GoldenTimetableCandidate
 import za.co.cttrains.app.JourneyPlannerModel
 import za.co.cttrains.app.PlannerOption
 import za.co.cttrains.app.PlannerRequest
@@ -84,6 +83,7 @@ fun LabPlanScreen(
     var consent by remember { mutableStateOf(false) }
     var enable by remember { mutableStateOf<TransportService?>(null) }
     var walking by rememberSaveable { mutableStateOf(false) }
+    var walkLimit by rememberSaveable { mutableIntStateOf(0) }
     var selected by rememberSaveable { mutableStateOf(listOf(TransportService.PRASA.name)) }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
@@ -99,29 +99,37 @@ fun LabPlanScreen(
     val from = feature.access ?: state.stations.firstOrNull { it.mapped && stationKey(it.name) == stationKey(state.from) }?.let(WalkingRoutes::endpoint)
     val to = feature.destination ?: state.stations.firstOrNull { it.mapped && stationKey(it.name) == stationKey(state.to) }?.let(WalkingRoutes::endpoint)
     val services = ModeOrder.filter { it.name in selected }.toSet()
+    val canCompare = BuildConfig.EXPERIMENTAL_EDITION && walking && feature.destination != null && TransportService.PRASA in services
+    val finalLimit = walkLimit.takeIf { canCompare && it > 0 }
+    val departureLabel = when {
+        services == setOf(TransportService.PRASA) -> "every train"
+        TransportService.PRASA !in services -> "every bus"
+        else -> "all departures"
+    }
     val board = if (feature.access == null) state.from else feature.boardingStation
     val arrive = if (feature.destination == null) state.to else feature.arrivalStation
     val request = result.request
     // Results stay when you come back from a trip; they clear only when the question changes.
     val stale = request != null && (request.from != from || request.to != to || request.date != state.date || (timeMode == "depart" && request.time != state.time) || request.allDay != allDay || request.nextAvailable != (timeMode == "auto") ||
-        request.services != services || request.walking != walking || request.boardingStation != board || request.arrivalStation != arrive)
+        request.services != services || request.walking != walking || request.boardingStation != board || request.arrivalStation != arrive || request.finalWalkLimitMeters != finalLimit)
     LaunchedEffect(stale) { if (stale) planner.clear() }
     val localNow = Instant.ofEpochMilli(now).atZone(CapeTownZone)
     val today = localNow.toLocalDate().toString()
     val currentTime = if (state.date == today) localNow.toLocalTime().withSecond(0).withNano(0) else LocalTime.MIDNIGHT
     val canSearch = from != null && to != null && from != to && services.isNotEmpty() && !result.loading
-    fun search(everyTrain: Boolean = allDay) {
+    fun search(everyDeparture: Boolean = allDay) {
         if (from != null && to != null) {
             model.refreshPlanDate()
             val current = model.state.value
             val clock = java.time.LocalDateTime.now(CapeTownZone)
             val time = when {
-                everyTrain -> "00:00"
+                everyDeparture -> "00:00"
                 timeMode == "depart" -> current.time
                 current.date == clock.toLocalDate().toString() -> clock.toLocalTime().withSecond(0).withNano(0).toString()
                 else -> "00:00"
             }
-            planner.find(PlannerRequest(from, to, current.date, time, services, walking, 5000, board, arrive, everyTrain, nextAvailable = !everyTrain && timeMode == "auto"), current)
+            planner.find(PlannerRequest(from, to, current.date, time, services, walking, 5000, board, arrive, everyDeparture,
+                nextAvailable = !everyDeparture && timeMode == "auto", finalWalkLimitMeters = finalLimit), current)
         }
     }
 
@@ -182,15 +190,26 @@ fun LabPlanScreen(
                     FilterChip(walking, { if (walking) walking = false else consent = true }, label = { Text(if (walking) "Walking times on" else "Walking times") },
                         leadingIcon = { Icon(Icons.AutoMirrored.Outlined.DirectionsWalk, null, Modifier.size(18.dp)) }, modifier = Modifier.heightIn(min = LabTouch))
                 }
-                LabPrimaryButton(if (result.loading) "Finding trips…" else "Find trips", { search() }, Modifier.fillMaxWidth().testTag("lab-plan-search"), enabled = canSearch)
-                // Penelope on demand: every published train for the day, even when the normal search found trips.
-                LabSecondaryButton("Penelope · every train ${if (state.date == today) "today" else "this day"}", { timeMode = "all"; search(everyTrain = true) },
+                if (canCompare) {
+                    Text("Maximum walk after the train", style = LabType.bodyStrong, color = c.ink)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(0, 500, 1000, 1500, 3000, 5000).forEach { limit ->
+                            FilterChip(walkLimit == limit, { walkLimit = limit }, label = { Text(if (limit == 0) "Default" else "$limit m") },
+                                modifier = Modifier.heightIn(min = LabTouch))
+                        }
+                    }
+                    if (finalLimit != null) Text("Uses mapped walking paths. Automatic station selection compares nearby options.",
+                        style = LabType.small, color = c.muted)
+                }
+                LabPrimaryButton(if (result.loading) "Finding trips…" else if (finalLimit != null) "Compare trips" else "Find trips",
+                    { search() }, Modifier.fillMaxWidth().testTag("lab-plan-search"), enabled = canSearch)
+                LabSecondaryButton("Penelope · $departureLabel ${if (state.date == today) "today" else "this day"}", { timeMode = "all"; search(everyDeparture = true) },
                     Modifier.fillMaxWidth().testTag("lab-plan-penelope"), enabled = canSearch)
             }
         }
         if (allDay) item {
             Text("Penelope · All-day departures", style = LabType.bodyStrong, color = c.ink)
-            Text("Every published departure for the selected date, from the first train to the last, including ones that have already left. Bus searches cover direct trips, within the available timetable data.", style = LabType.small, color = c.muted)
+            Text("Published departures for the selected date, including past departures. Bus results cover direct trips where the timetable and route data support a match.", style = LabType.small, color = c.muted)
         }
         if (request == null && !result.loading) {
             if (state.preferences.routes.isNotEmpty()) {
@@ -213,12 +232,19 @@ fun LabPlanScreen(
             }
         }
         result.error?.let { error -> item { LabStateCard("Couldn’t plan", "This trip couldn’t be checked", error, "Try again" to { search() }) } }
-        val all = result.sections.values.flatMap { it.options }
+        val byService = result.sections.mapValues { (_, section) ->
+            val published = request?.let { query -> section.candidates.flatMap { it.options(query.date) } }.orEmpty()
+                .distinctBy { it.bus?.trip?.calls }.sortedBy { it.estimate.departureAt }
+            section.options + if (allDay) published else published.take(12)
+        }
+        val all = byService.values.flatten()
         val fastest = all.filter { !allDay }.filter { it.estimate.totalMinutes != null }.minByOrNull { it.estimate.totalMinutes!! }?.id
+        fun hasDeparted(option: PlannerOption) = option.goldenReference?.boardingTimePublished != false && option.estimate.departureAt <= now
         if (allDay) {
             val chronological = all.sortedWith(compareBy<PlannerOption> { it.estimate.departureAt }.thenBy { it.id })
             items(chronological.take(visibleCount), key = { it.id }) { option ->
-                OptionCard(option, request?.from, false, past = option.estimate.departureAt <= now, allDay = true) { onOpenTrip(option) }
+                OptionCard(option, request?.from, false, past = hasDeparted(option), allDay = true,
+                    finalPlace = request?.takeIf { it.finalWalkLimitMeters != null }?.to) { onOpenTrip(option) }
             }
             if (chronological.size > visibleCount) item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -229,24 +255,25 @@ fun LabPlanScreen(
         }
         ModeOrder.forEach { service ->
             val section = result.sections[service] ?: return@forEach
+            val options = byService[service].orEmpty()
             if (!allDay) {
                 if (result.sections.size > 1) item(key = "h-${service.name}") { LabSectionTitle(service.labMode().label) }
-                items(section.options, key = { it.id }) { option ->
-                    OptionCard(option, request?.from, option.id == fastest, past = option.estimate.departureAt <= now) { onOpenTrip(option) }
+                items(options, key = { it.id }) { option ->
+                    OptionCard(option, request?.from, option.id == fastest, past = hasDeparted(option),
+                        finalPlace = request?.takeIf { it.finalWalkLimitMeters != null }?.to) { onOpenTrip(option) }
                 }
             }
-            if (section.options.isEmpty() && section.candidates.isEmpty()) item(key = "e-${service.name}") {
+            if (options.isEmpty()) item(key = "e-${service.name}") {
                 LabStateCard(service.labMode().label, "No ${service.labMode().label} trip found",
                     section.issue ?: if(allDay) "No journeys were returned for this date. Missing source coverage does not prove there is no service." else "Nothing you can catch is listed after ${request?.time ?: state.time}.",
                     "Choose another time" to { timePicker = true })
             } else section.issue?.let { note -> item(key = "n-${service.name}") { Text(note, style = LabType.small, color = c.muted) } }
-            items(section.candidates, key = { "golden:${it.timetable.route.id}" }) { candidate ->
-                GoldenDepartureCard(candidate, allDay, request?.date == today, currentTime)
-            }
         }
         if (result.sections.isNotEmpty()) item {
-            val count = all.size + result.sections.values.sumOf { section -> section.candidates.sumOf { it.departures.size } }
-            Text(if(allDay) "Showing ${count} published options returned by this search. Timetable coverage and service calendars may be incomplete." else "Fastest counts only complete, timed trips. Times are published schedules; confirm platforms at the station.",
+            val count = all.size
+            Text(if(allDay) "Showing ${count} published options returned by this search. Timetable coverage and service calendars may be incomplete."
+                else if (request?.finalWalkLimitMeters != null) "Train options are ordered by estimated arrival. Times and transfers come from the published timetable."
+                else "Fastest counts only complete, timed trips. Times are published schedules; confirm platforms at the station.",
                 style = LabType.small, color = c.muted)
         }
     }
@@ -326,43 +353,28 @@ private fun PlaceField(label: String, value: String?, hint: String, modifier: Mo
     }
 }
 
-@Composable
-private fun GoldenDepartureCard(candidate: GoldenTimetableCandidate, allDay: Boolean, isToday: Boolean, currentTime: LocalTime) {
-    val c = LocalLab.current
-    val uri = LocalUriHandler.current
-    var visible by remember(candidate) { mutableIntStateOf(if (allDay) 8 else 4) }
-    LabCard(Modifier.testTag("lab-golden-timetable")) {
-        ModeBadge(LabMode.GOLDEN_ARROW)
-        Text(candidate.timetable.route.title, style = LabType.bodyStrong, color = c.ink)
-        Text(if (candidate.cached) "Saved timetable · published times" else "Published timetable times", style = LabType.small, color = c.muted)
-        for (option in candidate.departures.take(visible)) {
-            val past = allDay && isToday && LocalTime.parse(option.departure.time) <= currentTime
-            Text("${option.departure.time} ${option.departure.name} → ${option.arrival.time} ${option.arrival.name}" +
-                if (past) " · Departed" else "", style = LabType.body, color = if (past) c.muted else c.ink)
-        }
-        if (visible < candidate.departures.size)
-            LabSecondaryButton("Show more times", { visible += 8 }, Modifier.fillMaxWidth())
-        if (candidate.departures.isEmpty()) Text("No timed departures match this search.", style = LabType.small, color = c.muted)
-        LabSecondaryButton("Open Golden Arrow timetable", { runCatching { uri.openUri(candidate.timetable.route.url) } }, Modifier.fillMaxWidth())
-    }
-}
-
 /** One trip. The whole card opens it; nothing on it needs a precise tap. */
 @Composable
-internal fun OptionCard(option: PlannerOption, from: WalkEndpoint?, fastest: Boolean, past: Boolean = false, allDay: Boolean = false, onOpen: () -> Unit) {
+internal fun OptionCard(option: PlannerOption, from: WalkEndpoint?, fastest: Boolean, past: Boolean = false, allDay: Boolean = false,
+                        finalPlace: WalkEndpoint? = null, onOpen: () -> Unit) {
     val c = LocalLab.current
     val dep = LabTiming.clock(option.estimate.departureAt)
     val arrival = option.estimate.arrivalAt?.let { LabTiming.clock(it) }
         ?: option.rail?.arrival ?: option.bus?.arrival?.time
+    val bus = option.bus
+    val reference = option.goldenReference
     val leave = option.leaveAt(from)
-    LabCard(Modifier.clickableRow("Open trip leaving $dep") { onOpen() }.testTag("lab-option"), emphasised = fastest) {
+    val actionLabel = if (reference != null) "Open bus trip with published time $dep at ${option.board}" else "Open trip leaving $dep"
+    LabCard(Modifier.clickableRow(actionLabel) { onOpen() }.testTag("lab-option"), emphasised = fastest) {
         // Each timing item gets the card's width. A trailing unweighted duration used to
         // consume the Row first, squeezing arrival digits into a tall, overlapping column.
         Text(dep, modifier = Modifier.fillMaxWidth(), style = LabType.timeMedium, color = c.ink, softWrap = false)
+        if (reference != null) Text("Published at ${option.board}", style = LabType.small, color = c.muted)
         arrival?.let {
-            Text("Arrive ${LabTiming.arrival(it)}", modifier = Modifier.fillMaxWidth(), style = LabType.small, color = c.muted)
+            Text(if (reference != null) "Published at ${option.alight} · ${LabTiming.arrival(it)}" else "Arrive ${LabTiming.arrival(it)}",
+                modifier = Modifier.fillMaxWidth(), style = LabType.small, color = c.muted)
         }
-        Text(listOfNotNull(option.estimate.totalMinutes?.takeUnless { allDay }?.let { LabTiming.duration(it) } ?: "${LabTiming.duration(option.rideMinutes)} on board",
+        if (reference == null) Text(listOfNotNull(option.estimate.totalMinutes?.takeUnless { allDay }?.let { LabTiming.duration(it) } ?: "${LabTiming.duration(option.rideMinutes)} on board",
             option.rail?.let { LabTiming.changes(it.transfers) }).joinToString(" · "), modifier = Modifier.fillMaxWidth(), style = LabType.bodyStrong, color = c.ink)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
             option.accessMinutes(from)?.takeIf { it > 0 }?.let { ModeBadge(LabMode.WALK, "$it min") }
@@ -372,11 +384,22 @@ internal fun OptionCard(option: PlannerOption, from: WalkEndpoint?, fastest: Boo
                     Text("Change · ${leg.departure.name}", Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = LabType.small, color = c.surface, fontWeight = FontWeight.Bold)
                 }
                 ModeBadge(LabMode.TRAIN, leg.line.ifBlank { null })
-            } else option.bus?.let { ModeBadge(option.service.labMode(), it.timetable.route.title.take(28)) }
+            } else bus?.let { ModeBadge(option.service.labMode(), it.trip.route) }
         }
         if (past) Text("Departed · scheduled time has passed", style = LabType.bodyStrong, color = c.signal)
-        Text("${option.board} → ${option.alight}", style = LabType.small, color = c.muted)
-        Text(if(past) "Past departure · view itinerary for reference" else leave?.let { "Leave by ${LabTiming.clock(it)}" } ?: "Turn on walking times for a leave time", style = LabType.small,
+        if (bus != null) Text("Bus runs ${bus.trip.calls.first().name} → ${bus.trip.calls.last().name}", style = LabType.bodyStrong, color = c.ink)
+        if (reference == null) Text("${option.board} → ${option.alight}", style = LabType.small, color = c.muted)
+        if (finalPlace != null && option.rail != null) option.walks.firstOrNull { it.to == finalPlace }?.let { walk ->
+            Text("From ${option.alight}: ${kotlin.math.ceil(walk.distanceMeters).toInt()} m walk · ${walk.minutes} min", style = LabType.small, color = c.muted)
+        }
+        val timing = when {
+            reference != null && (!reference.boardingTimePublished || !reference.alightingTimePublished) -> "Local stop times unavailable · view trip"
+            reference != null -> "View stops and timetable"
+            past -> "Past departure · view itinerary for reference"
+            leave != null -> "Leave by ${LabTiming.clock(leave)}"
+            else -> "Turn on walking times for a leave time"
+        }
+        Text(timing, style = LabType.small,
             color = if (leave != null) c.signal else c.muted, fontWeight = FontWeight.SemiBold, modifier = Modifier.fillMaxWidth())
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
             Text(option.fares.firstOrNull()?.let { money(it.cents) } ?: "Fare: confirm", style = LabType.small, color = c.ink)

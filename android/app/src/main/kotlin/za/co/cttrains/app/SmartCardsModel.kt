@@ -13,7 +13,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import za.co.cttrains.app.data.LocalExtras
+import za.co.cttrains.app.data.SearchResult
 import za.co.cttrains.app.data.TrainRepository
 import za.co.cttrains.app.widgets.TravelWidgets
 import za.co.cttrains.core.*
@@ -87,23 +90,47 @@ class SmartCardsModel(app: Application) : AndroidViewModel(app) {
         pause()
         requestKey = key
         val version = generation
-        mutable.update { it.copy(cards = emptyList(), loading = true, message = null) }
+        val localFirst = BuildConfig.EXPERIMENTAL_EDITION
+        val originDistances = origins.associate { stationKey(it.first.name) to it.second }
+        fun matching(cards: List<SmartJourney>): List<SmartJourney> = SmartCards.rank(cards.mapNotNull { card ->
+            val metres = originDistances[stationKey(card.query.from)] ?: return@mapNotNull null
+            if (card.sourceId != train.preferences.sourceId || card.query.date != date ||
+                card.destinationLabel != destination.label || stationKey(card.query.to) != stationKey(destination.station.name)) return@mapNotNull null
+            card.copy(accessMinutes = SmartCards.accessMinutes(metres.toDouble()))
+        }, System.currentTimeMillis())
+        mutable.update { it.copy(cards = if (localFirst) matching(it.cards) else emptyList(), loading = true, message = null) }
         job = viewModelScope.launch {
             try {
-                val stored = repository.store.searches()
+                if (localFirst) {
+                    val snapshot = runCatching { TravelWidgets.snapshot(repository.store) }.onFailure {
+                        if (it is CancellationException) throw it
+                    }.getOrNull()?.takeIf {
+                        it.profileId == train.preferences.profileId && it.updatedAt in (now - SmartCards.WIDGET_MAX_AGE)..now
+                    }
+                    val cachedCards = matching(snapshot?.cards.orEmpty()).map { it.copy(cached = true) }
+                    if (version != generation) return@launch
+                    if (cachedCards.isNotEmpty()) mutable.update { it.copy(cards = SmartCards.rank(it.cards + cachedCards, now)) }
+                }
+                val storageRead = Mutex()
+                var olderSearches: List<CachedSearch>? = null
+                suspend fun stored(): List<CachedSearch> = storageRead.withLock {
+                    olderSearches ?: repository.store.searches().also { olderSearches = it }
+                }
                 val results = coroutineScope {
                     origins.map { (station, meters) -> async {
                         val query = SearchQuery(station.name, destination.station.name, date, time)
                         if (TravelRules.validationError(query, train.catalog, local.toLocalDate()) != null) return@async emptyList()
-                        val result = try { repository.search(query, train.preferences.sourceId) }
+                        val recent = if (localFirst && !force) repository.store.cached(query, train.preferences.sourceId)
+                            ?.takeIf { now - it.fetchedAt in 0L..5 * 60_000L } else null
+                        val result = try { recent?.let { SearchResult(it, true) } ?: repository.search(query, train.preferences.sourceId) }
                         catch (error: Exception) {
                             if (error is CancellationException) throw error
-                            val saved = stored.filter {
+                            val saved = stored().filter {
                                 it.sourceId == train.preferences.sourceId && it.query.date == date &&
                                     stationKey(it.query.from) == stationKey(query.from) && stationKey(it.query.to) == stationKey(query.to) &&
                                     it.fetchedAt in (now - CachePolicy.MAX_AGE_MILLIS)..now
                             }.maxByOrNull { it.fetchedAt } ?: return@async emptyList()
-                            za.co.cttrains.app.data.SearchResult(saved, true)
+                            SearchResult(saved, true)
                         }
                         result.entry.journeys.map { journey -> SmartJourney(result.entry.query, journey, destination.label,
                             result.entry.sourceId, result.entry.fetchedAt, result.offline,
