@@ -5,11 +5,13 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.content.Intent
 import android.widget.RemoteViews
 import android.view.View
+import androidx.compose.ui.graphics.toArgb
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
@@ -19,11 +21,15 @@ import java.time.Instant
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
+import za.co.cttrains.app.BuildConfig
 import za.co.cttrains.app.MainActivity
 import za.co.cttrains.app.R
 import za.co.cttrains.app.SmartCardsModel
 import za.co.cttrains.app.data.FeatureStore
 import za.co.cttrains.app.data.LocalTransitStore
+import za.co.cttrains.app.ui.lab.LabColors
+import za.co.cttrains.app.ui.lab.LabDark
+import za.co.cttrains.app.ui.lab.LabLight
 import za.co.cttrains.core.*
 
 open class TravelWidgetProvider : AppWidgetProvider() {
@@ -79,6 +85,14 @@ object TravelWidgets {
         val store = featureStore.store
         store.initialize()
         val preferences = store.preferences.first()
+        val palette = if (BuildConfig.EXPERIMENTAL_EDITION) {
+            val dark = when (preferences.theme) {
+                "Dark" -> true
+                "Light" -> false
+                else -> (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+            }
+            if (dark) LabDark else LabLight
+        } else null
         val extras = featureStore.extras()
         val beta = extras.beta
         val now = System.currentTimeMillis()
@@ -95,6 +109,7 @@ object TravelWidgets {
             for (id in manager.getAppWidgetIds(ComponentName(context, provider))) {
                 val height = manager.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, if (smart) 300 else 160)
                 val views = RemoteViews(context.packageName, R.layout.travel_widget)
+                if (palette != null) applyLabPalette(views, palette)
                 views.setTextViewText(R.id.widget_title, if (smart) "Smart Cards" else "Next trip")
                 val fontScale = context.resources.configuration.fontScale.coerceAtLeast(1f)
                 val compact = height / fontScale < 180
@@ -112,7 +127,7 @@ object TravelWidgets {
                 views.setTextViewText(R.id.widget_refresh, if (needsSettings) "Enable in Settings" else if (smart) "Refresh nearby rides  →" else "Open journeys  →")
                 views.setViewVisibility(R.id.widget_refresh, View.VISIBLE)
                 views.setTextViewText(R.id.widget_updated, if (smart) "Location stays on this device" else "Saved journeys · scheduled times")
-                fun addRow(title: String, subtitle: String, action: PendingIntent?=null) = row(context,views,title,subtitle,action,compact)
+                fun addRow(title: String, subtitle: String, action: PendingIntent?=null) = row(context,views,title,subtitle,action,compact,palette)
                 when {
                     !beta.appWidgets -> addRow("App widgets are off", "Enable experimental app widgets in Settings.")
                     smart && !beta.smartCards -> addRow("Smart Cards are off", "Turn on Smart Cards in Settings.")
@@ -124,7 +139,9 @@ object TravelWidgets {
                     smart -> {
                         val count = ((height - 120 * fontScale) / (72 * fontScale)).toInt().coerceIn(1, 3)
                         cards.take(count).forEachIndexed { index, card ->
-                            val action = intent(context, id, "card-$index").putExtra("smart_refresh", true)
+                            val action = intent(context, id, "card-$index")
+                            if (palette == null) action.putExtra("smart_refresh", true)
+                            else action.putExtra("widget_plan_from", card.query.from).putExtra("widget_plan_to", card.query.to)
                             addRow("${card.query.from} → ${card.destinationLabel}",
                                 "Dep ${card.journey.departure} · ETA ${card.journey.arrival} · ${card.accessMinutes} min walk",
                                 pending(context, id, "card-$index", action))
@@ -145,8 +162,22 @@ object TravelWidgets {
         }
     }
 
-    private fun row(context: Context, views: RemoteViews, title: String, subtitle: String, action: PendingIntent? = null, compact: Boolean=false) {
+    private fun applyLabPalette(views: RemoteViews, palette: LabColors) {
+        views.setInt(R.id.widget_root, "setBackgroundResource",
+            if (palette.dark) R.drawable.widget_lab_background_dark else R.drawable.widget_lab_background_light)
+        views.setInt(R.id.widget_refresh, "setBackgroundResource",
+            if (palette.dark) R.drawable.widget_lab_action_dark else R.drawable.widget_lab_action_light)
+        listOf(R.id.widget_title, R.id.widget_refresh).forEach { views.setTextColor(it, palette.ink.toArgb()) }
+        listOf(R.id.widget_badge, R.id.widget_updated, R.id.widget_clock).forEach { views.setTextColor(it, palette.muted.toArgb()) }
+        views.setTextViewText(R.id.widget_badge, "CT TRAINS LAB")
+    }
+
+    private fun row(context: Context, views: RemoteViews, title: String, subtitle: String, action: PendingIntent?, compact: Boolean, palette: LabColors?) {
         val child = RemoteViews(context.packageName, R.layout.travel_widget_row)
+        if (palette != null) {
+            child.setTextColor(R.id.widget_row_title, palette.ink.toArgb())
+            child.setTextColor(R.id.widget_row_subtitle, palette.muted.toArgb())
+        }
         child.setTextViewText(R.id.widget_row_title, title)
         child.setTextViewText(R.id.widget_row_subtitle, subtitle)
         child.setViewVisibility(R.id.widget_row_subtitle,if(compact) View.GONE else View.VISIBLE)

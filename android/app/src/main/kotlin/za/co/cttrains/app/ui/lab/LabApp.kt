@@ -30,16 +30,20 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import za.co.cttrains.app.BuildConfig
 import za.co.cttrains.app.FeatureViewModel
 import za.co.cttrains.app.SmartCardsModel
 import za.co.cttrains.app.TrainState
 import za.co.cttrains.app.TrainViewModel
+import za.co.cttrains.app.data.LocalTransitStore
 import za.co.cttrains.app.directions.DirectionsCompactBanner
 import za.co.cttrains.app.directions.DirectionsMapScreen
 import za.co.cttrains.app.directions.DirectionsRuntime
 import za.co.cttrains.app.directions.DirectionsScreen
 import za.co.cttrains.app.ui.*
 import za.co.cttrains.core.GeoPoint
+import za.co.cttrains.core.TicketReminder
+import za.co.cttrains.core.TripFiles
 import za.co.cttrains.core.WalkEndpoint
 
 /** The three top-level places in the Lab edition. Everything else opens from one of them. */
@@ -61,6 +65,7 @@ private val Titles = mapOf(
     "places" to "Your places", "upcoming" to "Saved trips & reminders", "settings" to "Privacy & data", "developer" to "Developer options",
     "whatsapp" to "WhatsApp updates", "community" to "Community", "directions" to "Directions", "app-updates" to "App updates",
     "ride-departures" to "Your ride", "widgets" to "Widgets & cards", "trip" to "Trip", "station" to "Trains at a station",
+    "ticket" to "My ticket",
 )
 
 /**
@@ -86,6 +91,15 @@ fun LabApp(state: TrainState, model: TrainViewModel) {
     val stationBoard: za.co.cttrains.app.StationBoardModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val boardState by stationBoard.state.collectAsStateWithLifecycle()
     val context = androidx.compose.ui.platform.LocalContext.current
+    val ticketStore = remember(context.applicationContext) { LocalTransitStore.get(context.applicationContext) }
+    val ticket = if (BuildConfig.EXPERIMENTAL_EDITION) {
+        val flow = remember(ticketStore) {
+            ticketStore.observeLocal(TICKET_KEY).map { raw ->
+                raw?.let { runCatching { TripFiles.json.decodeFromString<TicketReminder>(it) }.getOrNull() }
+            }
+        }
+        flow.collectAsStateWithLifecycle(initialValue = null).value
+    } else null
     fun locationAllowed() = listOf(android.Manifest.permission.ACCESS_COARSE_LOCATION, android.Manifest.permission.ACCESS_FINE_LOCATION)
         .any { androidx.core.content.ContextCompat.checkSelfPermission(context, it) == android.content.pm.PackageManager.PERMISSION_GRANTED }
     var resumed by remember { mutableStateOf(false) }
@@ -186,7 +200,10 @@ fun LabApp(state: TrainState, model: TrainViewModel) {
                     }
                     Text(Titles[route] ?: "", style = LabType.route, color = c.ink)
                 } else Spacer(Modifier.statusBarsPadding())
-                DirectionsCompactBanner { push("directions") }
+                if (!BuildConfig.EXPERIMENTAL_EDITION || route != "directions") {
+                    DirectionsCompactBanner { push("directions") }
+                }
+                if (route == "now" && ticket != null) LabTicketIndicator(ticket, now) { push("ticket") }
             }
         },
         snackbarHost = { SnackbarHost(snackbar) },
@@ -252,6 +269,7 @@ fun LabApp(state: TrainState, model: TrainViewModel) {
                 }
                 composable("settings") { LabSettingsScreen(state, model, feature, features, onOpen = ::openInPlace, onDeveloperLock = developer::lock) }
                 composable("widgets") { LabWidgetsScreen(feature, features) }
+                if (BuildConfig.EXPERIMENTAL_EDITION) composable("ticket") { LabTicketScreen(ticket, now, ticketStore) }
                 composable("places") { SavedAddressesScreen(state, model, feature, features) { go("plan") } }
                 composable("upcoming") { UpcomingScreen(state, model) }
                 composable("developer") { za.co.cttrains.app.developer.DeveloperScreen(developer, feature, features, model) { push("settings") } }
@@ -270,7 +288,10 @@ fun LabApp(state: TrainState, model: TrainViewModel) {
                 }
                 composable("whatsapp") { za.co.cttrains.app.whatsapp.WhatsAppScreen({ push("community") }, { push("trips") }) }
                 composable("community") { CommunityScreen(state, feature, features, model) { push("settings") } }
-                composable("directions") { DirectionsScreen({ go("plan") }, { push("directions/map") }) }
+                composable("directions") {
+                    DirectionsScreen({ go("plan") }, { push("directions/map") },
+                        summaryFirst = BuildConfig.EXPERIMENTAL_EDITION)
+                }
                 composable("directions/map") { DirectionsMapScreen(state, model, feature) { navigation.popBackStack() } }
                 composable("app-updates") { za.co.cttrains.app.updates.UpdatesScreen(updates) }
             }

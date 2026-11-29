@@ -5,7 +5,7 @@
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
         <TextView android:id="@+id/widget_title" android:layout_width="0dp" android:layout_weight="1"
             android:layout_height="wrap_content" android:text="Smart Cards" android:textColor="#A9E7D6" android:textSize="14sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end" />
-        <TextClock android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="12dp"
+        <TextClock android:id="@+id/widget_clock" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="12dp"
             android:format12Hour="HH:mm" android:format24Hour="HH:mm" android:timeZone="Africa/Johannesburg"
             android:textColor="#BACCC6" android:textSize="12sp" />
     </LinearLayout>

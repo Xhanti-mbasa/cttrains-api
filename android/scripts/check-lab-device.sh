@@ -4,12 +4,17 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export CTTRAINS_EXPERIMENTAL=true
 test_status=0
-adb shell settings put global hide_error_dialogs 1 || true
-adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1 || true
+adb logcat -c
 ./gradlew connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.package=za.co.cttrains.app.lab --no-daemon || test_status=$?
 adb shell settings put system font_scale 1.0 || true
 mkdir -p app/build/outputs/ui-screenshots
 adb pull /data/local/tmp/cttrains-ui-screenshots/. app/build/outputs/ui-screenshots/ || true
+adb logcat -d -b crash > app/build/outputs/ui-screenshots/crash-logcat.txt || true
+adb logcat -d -b events am_anr:I '*:S' > app/build/outputs/ui-screenshots/anr-logcat.txt || true
+if grep -E 'Process: za\.co\.cttrains\.app\.experimental([,: ]|$)' app/build/outputs/ui-screenshots/crash-logcat.txt ||
+   grep -E 'am_anr.*za\.co\.cttrains\.app\.experimental(,|])' app/build/outputs/ui-screenshots/anr-logcat.txt; then
+  test_status=1
+fi
 if [ "$test_status" -ne 0 ]; then
   python3 - <<'PY'
 from pathlib import Path

@@ -66,6 +66,9 @@ fun LabMineScreen(
     LazyColumn(Modifier.fillMaxSize().background(c.ground).testTag("lab-mine"), contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Text("Mine", style = LabType.title, color = c.ink, modifier = Modifier.semantics { heading() }) }
+        if (BuildConfig.EXPERIMENTAL_EDITION) item(key = "ticket") {
+            ActionRow(Icons.Outlined.ConfirmationNumber, "My ticket", "Ticket details and expiry") { onOpen("ticket") }
+        }
         item {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SavedAddresses.labels.forEach { label ->

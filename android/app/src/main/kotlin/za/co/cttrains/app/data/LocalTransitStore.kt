@@ -54,6 +54,7 @@ class LocalTransitStore private constructor(private val context: Context) {
         initialize(); lock.withLock { saveValue(key, transform(dao.value(key)?.let { content(it.encryptedValue) } ?: initial)) }
     }
     suspend fun writeLocal(key: String, value: String) = withContext(Dispatchers.IO) { initialize(); lock.withLock { saveValue(key, value) } }
+    suspend fun deleteLocal(key: String) = withContext(Dispatchers.IO) { initialize(); lock.withLock { dao.deleteValue(key) } }
     suspend fun saveSmartCards(snapshot: SmartCardsSnapshot) = withContext(Dispatchers.IO) {
         initialize()
         lock.withLock {

@@ -59,6 +59,15 @@ class MainActivity : ComponentActivity() {
 
     private fun handleWidgetIntent(model: TrainViewModel, intent: Intent) {
         if (intent.getBooleanExtra("widget_settings", false)) model.edit { it.copy(requestedScreen = "settings") }
+        if (BuildConfig.EXPERIMENTAL_EDITION && intent.data?.scheme == "cttrains" && intent.data?.host == "widget") {
+            val from = intent.getStringExtra("widget_plan_from")?.takeIf { it.isNotBlank() && it.length <= 100 }
+            val to = intent.getStringExtra("widget_plan_to")?.takeIf { it.isNotBlank() && it.length <= 100 }
+            if (from != null && to != null && from != to) {
+                ViewModelProvider(this)[FeatureViewModel::class.java].apply { place(null, true); place(null, false) }
+                model.useRoute(za.co.cttrains.core.SavedRoute(from, to))
+                model.edit { it.copy(requestedScreen = "plan") }
+            }
+        }
         if (intent.getBooleanExtra("smart_refresh", false)) {
             model.openMap()
             model.locateOnce()
