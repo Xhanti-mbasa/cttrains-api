@@ -85,7 +85,8 @@ class DirectionsUpdatesUiTest {
         app.onNodeWithText("This is app-level staging",substring=true).assertIsDisplayed()
         UiScreenshots.save("github-update-guide")
         app.runOnUiThread { DirectionsRuntime.state.value=DirectionsState(preview=plan());ViewModelProvider(app.activity)[TrainViewModel::class.java].openDirections() }
-        app.onNodeWithText("Live notifications & Now Bar setup").performClick()
+        app.onNodeWithText("Options", substring = false).performScrollTo().performClick()
+        app.onNodeWithText("Live notifications & Now Bar setup").performScrollTo().performClick()
         app.onNodeWithTag("directions-screen").performScrollToNode(hasText("Notification settings"))
         app.onNodeWithText("Notification settings").assertIsDisplayed()
         UiScreenshots.save("live-update-now-bar-setup")

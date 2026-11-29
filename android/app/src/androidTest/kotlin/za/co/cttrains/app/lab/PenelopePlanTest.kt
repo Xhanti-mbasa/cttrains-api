@@ -56,6 +56,15 @@ class PenelopePlanTest {
         app.onNodeWithTag("lab-time-depart").assertTextContains("Depart after 00:00")
         app.onNodeWithTag("lab-plan-from").assertTextContains("Salt River")
     }
+    @Test fun exactCoordinatesSetThePlannerOrigin() {
+        app.onNodeWithTag("lab-plan-from").performClick()
+        app.onNodeWithTag("lab-place-search").performTextInput("-33.924087, 18.424890")
+        app.onNodeWithTag("lab-precise-location").performClick()
+        app.waitUntil(5_000) { features.state.value.access?.id?.startsWith("pin:") == true }
+        assertEquals(GeoPoint(-33.924087, 18.424890), features.state.value.access?.point)
+        app.onNodeWithTag("lab-plan-from").assertTextContains("-33.924087, 18.424890")
+    }
+
     @Test fun cachedAllDayIncludesEarlierAndLaterTransfersAndPagesWithoutAnotherSearch() = allDay(penelopeButton = false)
     @Test fun penelopeButtonForcesEveryTrainAndShowAllTimesListsThemAll() = allDay(penelopeButton = true)
     private fun allDay(penelopeButton: Boolean) {

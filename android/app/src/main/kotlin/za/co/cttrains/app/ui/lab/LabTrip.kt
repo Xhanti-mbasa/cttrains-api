@@ -18,7 +18,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import za.co.cttrains.app.scheduling.BusRideService
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -49,7 +52,8 @@ fun LabTripScreen(
 ) {
     val c = LocalLab.current
     val bus = option.bus
-    val reference = option.goldenReference
+    val timing = option.busTiming
+    val reference = option.goldenReference.takeIf { timing == null }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
@@ -109,8 +113,8 @@ fun LabTripScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("To ${to?.label ?: option.alight}", style = LabType.title, color = c.ink, modifier = Modifier.semantics { heading() })
-            Text("${option.query?.date?.let(LabTiming::day) ?: ""} · scheduled times · checked ${LabTiming.age(option.fetchedAt, now)}",
-                style = LabType.small, color = c.muted)
+            val timeLabel = if (timing == null) "Timetable" else "Penelope estimates"
+            Text("$timeLabel · checked ${LabTiming.age(option.fetchedAt, now)}", style = LabType.small, color = c.muted)
             if (option.cached) StaleChip("Saved timetable, refresh may differ")
         }
         if (reference == null) Surface(onClick = onMap, modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp).testTag("lab-trip-map"), shape = LabCardShape, color = c.chip) {
@@ -118,12 +122,13 @@ fun LabTripScreen(
                 Icon(Icons.Outlined.Map, null, tint = c.ink)
                 Column(Modifier.weight(1f)) {
                     Text("Show on map", style = LabType.bodyStrong, color = c.ink)
-                    Text("Approximate route, not a live position", style = LabType.small, color = c.muted)
+                    Text("Route preview", style = LabType.small, color = c.muted)
                 }
             }
         }
-        if (bus != null) BusTripTimes(bus, reference, from, to, option.notice)
-        else LabCard {
+        if (bus != null) BusTripTimes(bus, reference, timing, from, to, option, leaveAt)
+        if (timing != null) BusRideControls(timing, now)
+        if (bus == null) LabCard {
             steps.forEachIndexed { i, step -> TimelineRow(step, last = i == steps.lastIndex) }
             if (steps.isEmpty()) Text("This trip has no timed stops to show.", style = LabType.small, color = c.muted)
             Row {
@@ -176,7 +181,8 @@ fun LabTripScreen(
             }
         }
         Text(if (bus == null) "Times are published schedules. Trains can leave early or late and platforms can change; check Updates & delays."
-            else "Times are published schedules. Confirm the stop and current operation before you travel.",
+            else if (timing != null) "Estimates use the timetable and mapped route. Confirm the bus serves your chosen stops."
+            else "Confirm stop service with the operator.",
             style = LabType.small, color = c.muted)
     }
     if (moreOptions) option.rail?.let { rail ->
@@ -186,10 +192,36 @@ fun LabTripScreen(
 }
 
 @Composable
-private fun BusTripTimes(bus: BusJourney, reference: GoldenDeparture?, from: WalkEndpoint?, to: WalkEndpoint?, notice: String) {
+private fun BusTripTimes(bus: BusJourney, reference: GoldenDeparture?, timing: BusStopTiming?, from: WalkEndpoint?, to: WalkEndpoint?,
+    option: PlannerOption, leaveAt: Long?,
+) {
     val c = LocalLab.current
     val uri = LocalUriHandler.current
     val calls = bus.trip.calls
+    if (timing != null) {
+        var details by remember { mutableStateOf(false) }
+        LabCard(Modifier.testTag("lab-bus-trip-times")) {
+            ModeBadge(bus.timetable.service.labMode())
+            val readyAt = LabTiming.clock(timing.boardingAt - 3 * 60_000L)
+            val leave = leaveAt?.takeIf { it < timing.boardingAt - 3 * 60_000L }?.let { "Leave by ${LabTiming.clock(it)} · " }.orEmpty()
+            Text("${leave}At the stop by $readyAt", style = LabType.small, color = c.signal)
+            TimelineRow(TripStep(if (timing.boardingPublished) LabTiming.clock(timing.boardingAt) else "≈ ${LabTiming.clock(timing.boardingAt)}",
+                "Board at ${timing.board.label}", if (timing.boardingPublished) "Published pickup" else "Estimated pickup", Kind.BOARD), false)
+            TimelineRow(TripStep(if (timing.alightingPublished) LabTiming.clock(timing.alightingAt) else "≈ ${LabTiming.clock(timing.alightingAt)}",
+                "Get off at ${timing.alight.label}", "${timing.minutes} min on bus", Kind.ARRIVE), option.estimate.arrivalAt == null || to?.point == timing.alight.point)
+            if (to != null && to.point != timing.alight.point) option.estimate.arrivalAt?.let {
+                TimelineRow(TripStep("≈ ${LabTiming.clock(it)}", to.label, "Estimated arrival after walking", Kind.FINISH), true)
+            }
+            TextButton(onClick = { details = !details }) { Text(if (details) "Hide bus details" else "Bus details") }
+            if (details) {
+                Text("Starts at ${calls.first().name} · ${calls.first().time}", style = LabType.bodyStrong, color = c.ink)
+                Text("Bus destination: ${calls.last().name}", style = LabType.small, color = c.muted)
+                if (timing.sampleCount > 0) Text("Adjusted using ${timing.sampleCount} confirmed ${if (timing.sampleCount == 1) "ride" else "rides"} around this time.", style = LabType.small, color = c.muted)
+                TextButton(onClick = { runCatching { uri.openUri(bus.timetable.route.url) } }) { Text("Golden Arrow timetable") }
+            }
+        }
+        return
+    }
     val boardTimeKnown = reference?.boardingTimePublished != false
     val alightTimeKnown = reference?.alightingTimePublished != false
     LabCard(Modifier.testTag("lab-bus-trip-times")) {
@@ -199,7 +231,7 @@ private fun BusTripTimes(bus: BusJourney, reference: GoldenDeparture?, from: Wal
         Text(if (boardTimeKnown) "Scheduled ${bus.departure.time}" else "Boarding time and exact stop need confirmation", style = LabType.small, color = c.muted)
         Text("Get off: ${if (alightTimeKnown) bus.alight?.name ?: bus.arrival.name else to?.label ?: "Requested stop"}", style = LabType.bodyStrong, color = c.ink)
         Text(if (alightTimeKnown) "Scheduled ${bus.arrival.time}" else "Drop-off time and exact stop need confirmation", style = LabType.small, color = c.muted)
-        if (notice.isNotBlank()) Text(notice, style = LabType.small, color = c.muted)
+        if (option.notice.isNotBlank()) Text(option.notice, style = LabType.small, color = c.muted)
     }
     LabCard {
         LabSectionTitle("Full published bus route")
@@ -223,6 +255,42 @@ private fun BusTripTimes(bus: BusJourney, reference: GoldenDeparture?, from: Wal
             LabSecondaryButton("Open Golden Arrow timetable", { runCatching { uri.openUri(bus.timetable.route.url) } }, Modifier.fillMaxWidth())
         }
     }
+}
+
+@Composable
+private fun BusRideControls(timing: BusStopTiming, now: Long) {
+    val context = LocalContext.current
+    val active by BusRideService.active.collectAsStateWithLifecycle()
+    var disclosure by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (!BusRideService.start(context, timing)) message = "Turn on precise location and notifications to monitor this trip."
+    }
+    if (BusRideService.inWindow(timing, now) || active == timing.corridor) LabCard {
+        LabSectionTitle("Learn this bus ride")
+        if (active == timing.corridor) {
+            Text("Watching this ride. Check notifications to confirm boarding and arrival.", style = LabType.small)
+            TextButton(onClick = { BusRideService.stop(context) }) { Text("Stop monitoring") }
+        } else {
+            LabSecondaryButton("Monitor this ride", { disclosure = true }, Modifier.fillMaxWidth(), enabled = active == null)
+        }
+        message?.let { Text(it, style = LabType.small) }
+    }
+    if (disclosure) AlertDialog(
+        onDismissRequest = { disclosure = false },
+        title = { Text("Monitor this bus ride?") },
+        text = { Text("Penelope checks your location around the stops and along the bus route. Only timing from rides you confirm is saved on this phone.") },
+        confirmButton = { TextButton(onClick = {
+            disclosure = false
+            message = null
+            permission.launch(buildList {
+                add(Manifest.permission.ACCESS_FINE_LOCATION)
+                add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+            }.toTypedArray())
+        }) { Text("Allow and monitor") } },
+        dismissButton = { TextButton(onClick = { disclosure = false }) { Text("Cancel") } },
+    )
 }
 
 @Composable

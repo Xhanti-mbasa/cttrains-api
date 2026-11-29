@@ -32,8 +32,10 @@
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/next_trip_widget" />
         </receiver>
         <receiver android:name=".scheduling.ReminderActionReceiver" android:exported="false" />
+        <receiver android:name=".scheduling.BusStopReminderActions" android:exported="false" />
         <receiver android:name=".scheduling.RideFollowUps$RideActionReceiver" android:exported="false" />
         <service android:name=".scheduling.RideBoardingService" android:exported="false" android:foregroundServiceType="location" />
+        <service android:name=".scheduling.BusRideService" android:exported="false" android:foregroundServiceType="location" />
         <service android:name=".directions.DirectionsService" android:exported="false" android:foregroundServiceType="location" />
         <service android:name="androidx.work.impl.foreground.SystemForegroundService" android:foregroundServiceType="dataSync" tools:node="merge" />
         <service android:name=".scheduling.WalkLearningService" android:exported="false" android:foregroundServiceType="location" />

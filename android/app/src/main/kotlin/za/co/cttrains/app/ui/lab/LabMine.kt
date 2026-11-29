@@ -117,6 +117,7 @@ fun LabSettingsScreen(state: TrainState, model: TrainViewModel, feature: Feature
     val uri = LocalUriHandler.current
     var confirmClear by remember { mutableStateOf(false) }
     var confirmProfile by remember { mutableStateOf(false) }
+    var confirmBusTimes by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(c.ground).verticalScroll(rememberScrollState()).padding(16.dp).testTag("lab-settings"),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         LabCard {
@@ -156,6 +157,7 @@ fun LabSettingsScreen(state: TrainState, model: TrainViewModel, feature: Feature
         SourceSelector(state, model)
         LabSecondaryButton("Forget sampled location", { model.forgetLocation() }, Modifier.fillMaxWidth())
         LabSecondaryButton("Clear cached timetables", { confirmClear = true }, Modifier.fillMaxWidth())
+        if (feature.extras.beta.goldenArrow) LabSecondaryButton("Clear learned bus times", { confirmBusTimes = true }, Modifier.fillMaxWidth())
         LabSecondaryButton("Delete all local personal data", { confirmProfile = true }, Modifier.fillMaxWidth())
         LabSectionTitle("Check before you travel")
         Text("Timetables are not live tracking. Updates & delays shows published notices; reports may be incomplete or late. Searches cover today through the end of next month and do not list Sunday or public-holiday services.",
@@ -170,6 +172,12 @@ fun LabSettingsScreen(state: TrainState, model: TrainViewModel, feature: Feature
         text = { Text("You’ll need an internet connection for your next search. Your favourite routes will stay saved.") },
         confirmButton = { TextButton(onClick = { model.clearCache(); confirmClear = false }) { Text("Clear") } },
         dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } })
+    if (confirmBusTimes) AlertDialog(
+        onDismissRequest = { confirmBusTimes = false }, title = { Text("Clear learned bus times?") },
+        text = { Text("Penelope will estimate new bus trips from the timetable and mapped route.") },
+        confirmButton = { TextButton(onClick = { features.clearBusTiming(); confirmBusTimes = false }) { Text("Clear") } },
+        dismissButton = { TextButton(onClick = { confirmBusTimes = false }) { Text("Cancel") } },
+    )
     if (confirmProfile) AlertDialog(onDismissRequest = { confirmProfile = false }, title = { Text("Delete your local profile?") },
         text = { Text("Favourites, corrections, journeys, reminders, personal spots/photos, trip files, account sessions and saved timetables will be removed. Public offline maps are managed separately. External backup files and calendar events remain at their chosen locations.") },
         confirmButton = { TextButton(onClick = { onDeveloperLock(); features.reset(); model.clearPersonalData(); confirmProfile = false }) { Text("Delete local data") } },

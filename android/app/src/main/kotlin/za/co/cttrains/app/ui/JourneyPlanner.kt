@@ -354,7 +354,9 @@ internal fun findLabel(services: Set<TransportService>): String=when {
         }.sortedByDescending { it.second }.distinctBy { it.first.id }.take(40)
     }
     // Addresses and suburbs (e.g. "Bella Vista") come from OpenStreetMap unless a place already matches exactly.
-    val exact=ranked.any { it.second>=1000 }
+    val pin = remember(query) { PrecisePlaces.parse(query) }
+    val preciseInput = PrecisePlaces.looksLikePin(query)
+    val exact=preciseInput || ranked.any { it.second>=1000 }
     LaunchedEffect(query,online,exact) {
         suggestions=emptyList();issue=null
         if(online && !exact && query.trim().length>=3) {
@@ -366,7 +368,7 @@ internal fun findLabel(services: Set<TransportService>): String=when {
         LazyColumn(Modifier.fillMaxWidth().imePadding(),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             item {
                 Text(if(start) "Where are you?" else "Where do you want to go?",style=MaterialTheme.typography.titleLarge)
-                OutlinedTextField(query,{ query=it.take(120) },label={ Text("Search places, stations or stops") },placeholder={ Text("e.g. Bella Vista, Bellville, Home") },singleLine=true,modifier=Modifier.fillMaxWidth())
+                OutlinedTextField(query,{ query=it.take(120) },label={ Text("Place, stop, coordinates or Plus Code") },placeholder={ Text("e.g. Bella Vista, Bellville, Home") },singleLine=true,modifier=Modifier.fillMaxWidth())
                 FilledTonalButton(onClick={
                     val p=train.currentPosition
                     if(p!=null) onSelect(WalkEndpoint("current","Current location",GeoPoint(p.latitude,p.longitude)))
@@ -376,6 +378,8 @@ internal fun findLabel(services: Set<TransportService>): String=when {
                     Text("Your places",style=MaterialTheme.typography.labelLarge,modifier=Modifier.padding(top=8.dp))
                     FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) { saved.forEach { p -> AssistChip(onClick={ onSelect(p) },label={ Text(p.label) },modifier=Modifier.testTag("quick-place:${p.id}")) } }
                 }
+                if (pin != null) TextButton(onClick={ onSelect(pin) }) { Text("Use exact location · ${pin.label}") }
+                else if (preciseInput) Text("Use valid coordinates, a full Plus Code, or a short code with Cape Town.")
                 issue?.let { Text(it,style=MaterialTheme.typography.bodySmall) }
             }
             if (start && query.isBlank() && smart != null && s.extras.beta.smartCards) item {
@@ -386,7 +390,7 @@ internal fun findLabel(services: Set<TransportService>): String=when {
                 val hint=remember(p.id,s.snapshots,train.stations) { nearbyHint(p.point,train,s) }
                 ListItem(headlineContent={ Text(p.label) },supportingContent={ Text(hint.ifBlank { "Address" }) },modifier=Modifier.clickable { onSelect(WalkEndpoint("place:${p.id}",p.label.take(100),p.point)) })
             }
-            if(query.trim().length>=3 && ranked.isEmpty() && suggestions.isEmpty() && issue==null) item { Text(if(online) "Searching…" else "No match among stations, stops and your places.",style=MaterialTheme.typography.bodySmall) }
+            if(!preciseInput && query.trim().length>=3 && ranked.isEmpty() && suggestions.isEmpty() && issue==null) item { Text(if(online) "Searching…" else "No match among stations, stops and your places.",style=MaterialTheme.typography.bodySmall) }
             item {
                 TextButton(onClick={ online=!online }) { Text(if(online) "Address search on · turn off" else "Turn on address search for suburbs and streets") }
                 if(online) Text("Typed searches go to Photon (OpenStreetMap data), limited to the Cape Town area.",style=MaterialTheme.typography.labelSmall)

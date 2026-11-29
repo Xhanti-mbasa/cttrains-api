@@ -38,6 +38,7 @@ import za.co.cttrains.core.*
     val c=LocalContext.current
     var permissions by remember { mutableStateOf<String?>(null) }
     var setup by remember { mutableStateOf(false) }
+    var options by remember { mutableStateOf(false) }
     var voice by remember { mutableStateOf(DirectionSpeech.enabled(c)) }
     val previewSpeech=remember { DirectionSpeech(c) { permissions=it } }
     DisposableEffect(Unit) { onDispose { previewSpeech.close() } }
@@ -52,30 +53,50 @@ import za.co.cttrains.core.*
     fun begin() { permission.launch((listOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION)+if(Build.VERSION.SDK_INT>=33) listOf(Manifest.permission.POST_NOTIFICATIONS) else emptyList()).toTypedArray()) }
     LazyColumn(Modifier.fillMaxSize().testTag("directions-screen"),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
         item {
-            Text("Journey directions",style=MaterialTheme.typography.headlineSmall)
-            if(plan==null) { Text("Choose a train or bus journey in Plan, then tap Directions.");Button(onClick=onPlan) { Text("Plan a journey") } }
-            state.error?.let { Text(it,color=MaterialTheme.colorScheme.error) }
-            permissions?.let { Text(it,color=MaterialTheme.colorScheme.error) }
-            TextButton(onClick={ setup=!setup }) { Text(if(setup) "Hide notification setup" else "Live notifications & Now Bar setup") }
+            if (plan == null) {
+                Text("Choose a trip in Plan to get directions.", style = MaterialTheme.typography.titleLarge)
+                Button(onClick = onPlan) { Text("Plan a journey") }
+            }
+            state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            permissions?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
-        if(setup) item { LiveDirectionsSetup() }
-        if(plan!=null) {
+        if (plan != null) {
             item {
-                Text(plan.title,style=MaterialTheme.typography.titleLarge)
-                Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
-                    Text("Spoken directions",Modifier.weight(1f));Switch(voice,{ voice=it;DirectionSpeech.enabled(c,it);if(!it) previewSpeech.stop();if(state.running) m.command("voice") })
-                }
-                Text("Step changes, mapped walking instructions and approaching stops. Uses your phone’s speech voice and media volume.",style=MaterialTheme.typography.bodySmall)
-                TextButton(onClick={ if(state.running && session!=null) m.command("speech") else previewSpeech.speak(plan.steps.firstOrNull()?.let { it.title+". "+it.detail } ?: plan.title) },modifier=Modifier.testTag("repeat-direction")) { Text("Read current instruction") }
-                Text(plan.notice,style=MaterialTheme.typography.bodySmall)
-                Text(if(plan.sourceCheckedAt>0) "Timetable checked ${java.time.Instant.ofEpochMilli(plan.sourceCheckedAt).atZone(CapeTownZone).toLocalDateTime()}" else "Timetable source date unavailable · check before travelling",style=MaterialTheme.typography.labelSmall)
-                if(session==null || !state.running) {
-                    Button(onClick=::begin,modifier=Modifier.fillMaxWidth().testTag("begin-directions")) { Text(if(session==null) "Start directions" else "Resume directions") }
-                    Text("Uses location only during this session. Runs with a visible notification for up to four hours. GPS stays on your phone; no location history is stored.",style=MaterialTheme.typography.bodySmall)
-                    if(state.preview!=null && state.running) Text("Starting this journey replaces your current directions.",style=MaterialTheme.typography.labelSmall)
-                    if(state.preview!=null) TextButton(onClick=m::discardPreview) { Text("Cancel preview") }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(plan.title, style = MaterialTheme.typography.headlineSmall)
+                    if (session == null || !state.running) {
+                        Button(onClick = ::begin, modifier = Modifier.fillMaxWidth().testTag("begin-directions")) {
+                            Text(if (session == null) "Start directions" else "Resume directions")
+                        }
+                        Text("Location runs during this trip with a visible notification.", style = MaterialTheme.typography.bodySmall)
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = onMap) { Text("View journey map") }
+                        TextButton(onClick = { options = !options }) { Text(if (options) "Hide options" else "Options") }
+                        if (state.preview != null) TextButton(onClick = m::discardPreview) { Text("Cancel preview") }
+                    }
                 }
             }
+            if (options) item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text("Spoken directions", Modifier.weight(1f))
+                        Switch(voice, { voice = it; DirectionSpeech.enabled(c,it); if (!it) previewSpeech.stop(); if (state.running) m.command("voice") })
+                    }
+                    TextButton(onClick = {
+                        if (state.running && session != null) m.command("speech")
+                        else previewSpeech.speak(plan.steps.firstOrNull()?.let { it.title + ". " + it.detail } ?: plan.title)
+                    }, modifier = Modifier.testTag("repeat-direction")) { Text("Read current instruction") }
+                    TextButton(onClick = { setup = !setup }) { Text(if (setup) "Hide notification setup" else "Live notifications & Now Bar setup") }
+                    Text(plan.notice, style = MaterialTheme.typography.bodySmall)
+                    if (state.preview != null && state.running) Text("Starting replaces your current directions.", style = MaterialTheme.typography.labelSmall)
+                    val point = session?.step?.target ?: plan.steps.firstOrNull()?.target
+                    if (point != null) TextButton(onClick = {
+                        runCatching { c.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://www.google.com/maps/dir/?api=1&destination=${point.latitude},${point.longitude}&travelmode=walking"))) }
+                    }) { Text("Open current stop in Google") }
+                }
+            }
+            if (setup && options) item { LiveDirectionsSetup() }
             if(session!=null) item {
                 Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     Text("Step ${session.index+1} of ${plan.steps.size}",style=MaterialTheme.typography.labelLarge)
@@ -91,22 +112,15 @@ import za.co.cttrains.core.*
                     }
                 } }
             }
-            item { FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick=onMap) { Text("View journey map") }
-                TextButton(onClick={
-                    val point=session?.step?.target ?: plan.steps.firstOrNull()?.target
-                    if(point!=null) runCatching { c.startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://www.google.com/maps/dir/?api=1&destination=${point.latitude},${point.longitude}&travelmode=walking"))) }
-                }) { Text("Open current stop in Google") }
-            } }
-            itemsIndexed(plan.steps,key={ _,s->s.id }) { i,step ->
+            itemsIndexed(plan.steps,key={ _,s->s.id }) { _,step ->
                 OutlinedCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
-                    Text("${i+1}. ${step.title}",style=MaterialTheme.typography.titleMedium)
+                    val clock = step.scheduledAt?.let { LabTiming.clock(it) }
+                    Text(listOfNotNull(clock, step.title).joinToString(" · "),style=MaterialTheme.typography.titleMedium)
                     Text(step.detail,style=MaterialTheme.typography.bodySmall)
-                    step.scheduledAt?.let { Text("Scheduled ${java.time.Instant.ofEpochMilli(it).atZone(CapeTownZone).toLocalTime().toString().take(5)}",style=MaterialTheme.typography.labelSmall) }
                     step.distanceMeters?.let { Text("${it.toInt()} m · ${step.durationSeconds?.let { s->kotlin.math.ceil(s/60).toInt() }} min estimated",style=MaterialTheme.typography.labelSmall) }
                 } }
             }
-            if(session==null) item { TextButton(onClick=m::stop) { Text("Clear directions") } }
+            if(session==null && state.preview==null) item { TextButton(onClick=m::stop) { Text("Clear directions") } }
         }
     }
 }

@@ -17,14 +17,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import java.time.Instant
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 import za.co.cttrains.app.*
 import za.co.cttrains.app.widgets.TravelWidgets
 import za.co.cttrains.core.*
-
-private val SmartClock = DateTimeFormatter.ofPattern("HH:mm").withZone(CapeTownZone)
 
 @Composable
 fun SmartCardsPanel(
@@ -57,7 +53,6 @@ fun SmartCardsPanel(
                 else smart.update(train, feature.extras, System.currentTimeMillis(), force = true)
             }, enabled = !state.loading && !train.locating) { Text("Refresh") }
         }
-        Text("Current time ${SmartClock.format(Instant.ofEpochMilli(now))} · Cape Town", style = MaterialTheme.typography.labelSmall)
         if (state.nearby.isNotEmpty()) {
             Text("Closest stations", style = MaterialTheme.typography.titleSmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -76,7 +71,9 @@ fun SmartCardsPanel(
             }
         }
         if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-        state.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        if (state.cards.isEmpty() && !state.loading && train.currentPosition != null) {
+            Text("No train suggestions right now.", style = MaterialTheme.typography.bodyMedium)
+        }
         if (train.currentPosition == null) {
             FilledTonalButton(onClick = ::locate, enabled = !train.locating, modifier = Modifier.fillMaxWidth()) {
                 Text(if (train.locating) "Finding your location…" else "Use location for Smart Cards")
@@ -98,8 +95,7 @@ fun SmartCardsPanel(
                 }
             }
         }
-        Text("Suggestions use Home, saved routes and confirmed rides. Walk times estimate proximity. ETA is at the destination station. Plan can check mapped walks.", style = MaterialTheme.typography.labelSmall)
-        TextButton(onClick = { model.edit { it.copy(requestedScreen = "places") } }) { Text("Set Home or change your places") }
+        TextButton(onClick = { model.edit { it.copy(requestedScreen = "places") } }) { Text("Saved places") }
     }
 }
 

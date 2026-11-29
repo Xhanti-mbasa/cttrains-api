@@ -8,7 +8,7 @@ import java.util.UUID
 object DirectionsPlans {
     fun option(o: PlannerOption,train: TrainState,s: FeatureState): DirectionsPlan =
         if(o.rail!=null) rail(o.query!!,o.rail,train.stations,o.walks,o.fetchedAt,s.access,s.destination)
-        else bus(o.bus!!,o.estimate.departureAt,o.walks,o.fetchedAt)
+        else bus(o.bus!!,o.estimate.departureAt,o.walks,o.fetchedAt,o.busTiming)
     fun selected(train: TrainState,s: FeatureState): DirectionsPlan {
         s.selectedBus?.let { return bus(it,JourneyComparison.requestedAt(train.date,it.departure.time),s.walks,it.timetable.fetchedAt) }
         val j=train.selectedJourney ?: error("Choose a journey in Plan first.")
@@ -37,17 +37,21 @@ object DirectionsPlans {
             if(missing.isNotEmpty()) " No mapped walking directions for ${missing.joinToString()}; enable walking estimates in Plan." else ""
         return DirectionsEngine.validate(DirectionsPlan(UUID.randomUUID().toString(),"${access?.from?.label ?: q.from} → ${egress?.to?.label ?: q.to}",steps,System.currentTimeMillis(),checked,note))
     }
-    fun bus(j: BusJourney,depart: Long,walks: List<WalkingLeg>,checked: Long): DirectionsPlan {
+    fun bus(j: BusJourney,depart: Long,walks: List<WalkingLeg>,checked: Long,timing: BusStopTiming? = null): DirectionsPlan {
         val prefix="bus:${j.timetable.service.name}:"
-        val access=walks.firstOrNull { it.to.id==prefix+j.board?.id }
-        val egress=walks.firstOrNull { it.from.id==prefix+j.alight?.id }
+        val access=walks.firstOrNull { it.to.id==(timing?.board?.id ?: prefix+j.board?.id) }
+        val egress=walks.firstOrNull { it.from.id==(timing?.alight?.id ?: prefix+j.alight?.id) }
+        val board=timing?.board?.label ?: j.departure.name
+        val end=timing?.alight?.label ?: j.arrival.name
         val steps=buildList {
             access?.let { add(walk(it,"access")) }
-            add(DirectionStep("board",DirectionKind.BOARD,"Board ${j.timetable.service.title}","${j.departure.name} · ${j.timetable.route.title}",j.board?.point,scheduledAt=depart))
-            add(DirectionStep("ride",DirectionKind.RIDE,"Get off at ${j.arrival.name}",j.timetable.route.title,j.alight?.point,listOfNotNull(j.board?.point,j.alight?.point),scheduledAt=depart+j.minutes*60_000L))
+            add(DirectionStep("board",DirectionKind.BOARD,"Board ${j.timetable.service.title}","$board · ${if (timing?.boardingPublished == false) "estimated pickup" else j.timetable.route.title}",timing?.board?.point ?: j.board?.point,scheduledAt=depart))
+            add(DirectionStep("ride",DirectionKind.RIDE,"Get off at $end",if (timing?.alightingPublished == false) "Estimated arrival" else j.timetable.route.title,
+                timing?.alight?.point ?: j.alight?.point,timing?.route ?: listOfNotNull(j.board?.point,j.alight?.point),scheduledAt=timing?.alightingAt ?: (depart+j.minutes*60_000L)))
             egress?.let { add(walk(it,"final-walk")) }
         }
-        return DirectionsEngine.validate(DirectionsPlan(UUID.randomUUID().toString(),"${access?.from?.label ?: j.departure.name} → ${egress?.to?.label ?: j.arrival.name}",steps,System.currentTimeMillis(),checked,
-            "Published times are scheduled. ${if(j.userMapped) "Golden Arrow map points are your unverified personal associations. " else ""}Confirm boarding and getting off yourself."))
+        return DirectionsEngine.validate(DirectionsPlan(UUID.randomUUID().toString(),"${access?.from?.label ?: board} → ${egress?.to?.label ?: end}",steps,System.currentTimeMillis(),checked,
+            if (timing != null) "Penelope estimates local stop times from the timetable and mapped route. Confirm boarding and arrival."
+            else "Published times are scheduled. ${if(j.userMapped) "Golden Arrow map points are your unverified personal associations. " else ""}Confirm boarding and getting off yourself."))
     }
 }

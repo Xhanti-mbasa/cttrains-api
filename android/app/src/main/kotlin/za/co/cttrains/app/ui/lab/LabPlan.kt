@@ -18,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -26,6 +27,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import za.co.cttrains.app.scheduling.BusStopReminders
+import za.co.cttrains.app.scheduling.notificationsAllowed
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -53,10 +57,11 @@ internal fun TransportService.labMode() = when (this) {
 /** Minutes walked from the trip's start to its first stop, when the walk was calculated. */
 internal fun PlannerOption.accessMinutes(from: WalkEndpoint?): Int? =
     if (service == TransportService.PRASA && from?.id?.startsWith("station:") == true && stationKey(from.label) == stationKey(board)) 0
+    else if (busTiming != null && from?.point == busTiming.board.point) 0
     else walks.firstOrNull { it.from == from }?.minutes
 
-/** Leave time: departure minus the known walk minus the same 5-minute boarding buffer saved plans use. */
-internal fun PlannerOption.leaveAt(from: WalkEndpoint?): Long? = accessMinutes(from)?.let { estimate.departureAt - (it + 5) * 60_000L }
+internal fun PlannerOption.leaveAt(from: WalkEndpoint?): Long? =
+    accessMinutes(from)?.let { estimate.departureAt - (it + if (busTiming != null) 3 else 5) * 60_000L }
 
 /**
  * Plan: one search for every enabled service, using the same planner engine as the regular edition
@@ -69,6 +74,23 @@ fun LabPlanScreen(
 ) {
     val c = LocalLab.current
     val result by planner.state.collectAsState()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val remindersUntil by remember(context) { BusStopReminders.activeUntil(context) }.collectAsState(initial = 0L)
+    var reminderDraft by remember { mutableStateOf(emptyList<BusStopReminder>()) }
+    fun armReminders() {
+        val draft = reminderDraft
+        scope.launch {
+            try {
+                val count = BusStopReminders.arm(context, draft)
+                features.message(if (count > 0) "Reminders set for $count afternoon departures." else "No catchable afternoon buses remain.")
+            } catch (error: CancellationException) { throw error }
+            catch (_: Exception) { features.message("Couldn’t schedule bus reminders.") }
+        }
+    }
+    val reminderPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        if (allowed) armReminders() else features.message("Allow notifications to get bus reminders.")
+    }
     var picker by remember { mutableStateOf<Boolean?>(null) }
     var datePicker by remember { mutableStateOf(false) }
     var timePicker by remember { mutableStateOf(false) }
@@ -221,8 +243,20 @@ fun LabPlanScreen(
             section.options + if (allDay) published else published.take(12)
         }
         val all = byService.values.flatten()
+        val afternoon = request?.takeIf { it.allDay }?.let { BusStopReminders.afternoon(all, it.from, now) }.orEmpty()
+        if (afternoon.isNotEmpty() && !result.loading) item {
+            TextButton(onClick = {
+                reminderDraft = afternoon
+                if (notificationsAllowed(context)) armReminders()
+                else if (android.os.Build.VERSION.SDK_INT >= 33) reminderPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                else features.message("Allow notifications to get bus reminders.")
+            }) { Text("Remind me about afternoon buses") }
+        }
+        if (remindersUntil > now) item {
+            TextButton(onClick = { scope.launch { BusStopReminders.stop(context) } }) { Text("Stop bus reminders") }
+        }
         val fastest = all.filter { !allDay }.filter { it.estimate.totalMinutes != null }.minByOrNull { it.estimate.totalMinutes!! }?.id
-        fun hasDeparted(option: PlannerOption) = option.goldenReference?.boardingTimePublished != false && option.estimate.departureAt <= now
+        fun hasDeparted(option: PlannerOption) = (option.busTiming != null || option.goldenReference?.boardingTimePublished != false) && option.estimate.departureAt <= now
         if (allDay) {
             val chronological = all.sortedWith(compareBy<PlannerOption> { it.estimate.departureAt }.thenBy { it.id })
             items(chronological.take(visibleCount), key = { it.id }) { option ->
@@ -336,12 +370,25 @@ private fun PlaceField(label: String, value: String?, hint: String, modifier: Mo
 @Composable
 internal fun OptionCard(option: PlannerOption, from: WalkEndpoint?, fastest: Boolean, past: Boolean = false, allDay: Boolean = false, onOpen: () -> Unit) {
     val c = LocalLab.current
+    val prediction = option.busTiming
     val dep = LabTiming.clock(option.estimate.departureAt)
     val arrival = option.estimate.arrivalAt?.let { LabTiming.clock(it) }
         ?: option.rail?.arrival ?: option.bus?.arrival?.time
     val bus = option.bus
-    val reference = option.goldenReference
+    val reference = option.goldenReference.takeIf { prediction == null }
     val leave = option.leaveAt(from)
+    if (prediction != null) {
+        LabCard(Modifier.clickableRow("Open bus trip at $dep") { onOpen() }.testTag("lab-option"), emphasised = fastest) {
+            ModeBadge(option.service.labMode())
+            val pickup = if (prediction.boardingPublished) dep else "≈ $dep"
+            val drop = LabTiming.clock(prediction.alightingAt)
+            Text("$pickup → ${if (prediction.alightingPublished) drop else "≈ $drop"}", style = LabType.timeMedium, color = c.ink)
+            Text("${prediction.board.label} → ${prediction.alight.label}", style = LabType.bodyStrong, color = c.ink)
+            Text("${prediction.minutes} min on bus" + if (past) " · departures passed" else "", style = LabType.small, color = c.muted)
+            if (!past && leave != null) Text("Leave by ${LabTiming.clock(leave)}", style = LabType.small, color = c.signal)
+        }
+        return
+    }
     val actionLabel = if (reference != null) "Open bus trip with published time $dep at ${option.board}" else "Open trip leaving $dep"
     LabCard(Modifier.clickableRow(actionLabel) { onOpen() }.testTag("lab-option"), emphasised = fastest) {
         // Each timing item gets the card's width. A trailing unweighted duration used to
@@ -416,7 +463,9 @@ internal fun LabPlacePicker(state: TrainState, model: TrainViewModel, feature: F
         }
             .sortedByDescending { it.second }.distinctBy { it.first.id }.take(30)
     }
-    val exact = ranked.any { it.second >= 1000 }
+    val pin = remember(query) { PrecisePlaces.parse(query) }
+    val preciseInput = PrecisePlaces.looksLikePin(query)
+    val exact = preciseInput || ranked.any { it.second >= 1000 }
     LaunchedEffect(query, online, exact) {
         suggestions = emptyList(); issue = null
         if (online && !exact && query.trim().length >= 3) {
@@ -432,7 +481,7 @@ internal fun LabPlacePicker(state: TrainState, model: TrainViewModel, feature: F
             item {
                 Text(if (start) "Where are you starting?" else "Where are you going?", style = LabType.route, color = c.ink)
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(query, { query = it.take(120) }, placeholder = { Text("Station, stop, place or address") },
+                OutlinedTextField(query, { query = it.take(120) }, placeholder = { Text("Stop, address, coordinates or Plus Code") },
                     leadingIcon = { Icon(Icons.Outlined.Search, null) }, singleLine = true, shape = LabControlShape,
                     modifier = Modifier.fillMaxWidth().testTag("lab-place-search"))
             }
@@ -460,6 +509,11 @@ internal fun LabPlacePicker(state: TrainState, model: TrainViewModel, feature: F
                         leadingIcon = { Icon(Icons.Outlined.Star, null, Modifier.size(18.dp)) }, modifier = Modifier.heightIn(min = LabTouch)) }
                 }
             }
+            if (pin != null) item {
+                ActionRow(Icons.Outlined.Place, "Use exact location", pin.label, modifier = Modifier.testTag("lab-precise-location")) { onSelect(pin) }
+            } else if (preciseInput) item {
+                Text("Use valid latitude and longitude, a full Plus Code, or a short code with Cape Town.", style = LabType.small, color = c.muted)
+            }
             issue?.let { item { Text(it, style = LabType.small, color = c.muted) } }
             items(ranked, key = { it.first.id }) { (p, _) ->
                 ActionRow(when { p.id.startsWith("spot:") -> Icons.Outlined.Place; p.id.startsWith("bus:") -> Icons.Outlined.DirectionsBus; else -> Icons.Outlined.Train },
@@ -468,7 +522,7 @@ internal fun LabPlacePicker(state: TrainState, model: TrainViewModel, feature: F
             items(suggestions, key = { "a-${it.id}" }) { p ->
                 ActionRow(Icons.Outlined.Map, p.label, "Address") { onSelect(WalkEndpoint("place:${p.id}", p.label.take(100), p.point)) }
             }
-            if (query.trim().length >= 3 && ranked.isEmpty() && suggestions.isEmpty() && issue == null) item {
+            if (!preciseInput && query.trim().length >= 3 && ranked.isEmpty() && suggestions.isEmpty() && issue == null) item {
                 Text(if (online) "Searching…" else "No station, stop or place matches.", style = LabType.small, color = c.muted)
             }
             item {

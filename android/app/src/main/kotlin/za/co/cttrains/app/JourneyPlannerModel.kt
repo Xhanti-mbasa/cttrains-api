@@ -12,10 +12,10 @@ import java.time.LocalTime
 
 data class PlannerRequest(val from: WalkEndpoint,val to: WalkEndpoint,val date: String,val time: String,val services: Set<TransportService>,val walking: Boolean,val maxWalkMeters: Int=1500,
     val boardingStation: String?=null,val arrivalStation: String?=null,val allDay: Boolean=false,val nextAvailable: Boolean=false)
-data class PlannerOption(val id: String,val service: TransportService,val query: SearchQuery?,val rail: Journey?,val bus: BusJourney?,val walks: List<WalkingLeg>,val estimate: TripEstimate,val fares: List<RouteFare>,val fetchedAt: Long,val cached: Boolean,val notice: String="",val sourceId: String="cttrains-web",val goldenReference: GoldenDeparture?=null) {
-    val board get()=rail?.legs?.first()?.departure?.name ?: bus!!.departure.name
-    val alight get()=rail?.legs?.last()?.arrival?.name ?: bus!!.arrival.name
-    val rideMinutes get()=rail?.durationMinutes ?: bus!!.minutes
+data class PlannerOption(val id: String,val service: TransportService,val query: SearchQuery?,val rail: Journey?,val bus: BusJourney?,val walks: List<WalkingLeg>,val estimate: TripEstimate,val fares: List<RouteFare>,val fetchedAt: Long,val cached: Boolean,val notice: String="",val sourceId: String="cttrains-web",val goldenReference: GoldenDeparture?=null,val busTiming: BusStopTiming?=null) {
+    val board get()=busTiming?.board?.label ?: rail?.legs?.first()?.departure?.name ?: bus!!.departure.name
+    val alight get()=busTiming?.alight?.label ?: rail?.legs?.last()?.arrival?.name ?: bus!!.arrival.name
+    val rideMinutes get()=busTiming?.minutes ?: rail?.durationMinutes ?: bus!!.minutes
 }
 data class GoldenTimetableCandidate(val timetable: BusTimetable,val cached: Boolean,val matches: List<GoldenDeparture>) {
     val departures get() = matches.map { it.journey }
@@ -147,7 +147,7 @@ class JourneyPlannerModel(app: Application): AndroidViewModel(app) {
                 }
             }
         }
-        if(service==TransportService.GOLDEN_ARROW && options.isEmpty()) {
+        if(service==TransportService.GOLDEN_ARROW) {
             fun area(endpoint: WalkEndpoint)=usual(endpoint)?.name ?: endpoint.label
             val origin=area(r.from)
             val destination=area(r.to)
@@ -155,6 +155,11 @@ class JourneyPlannerModel(app: Application): AndroidViewModel(app) {
                 BusDiscovery.goldenCandidates(snapshot,fromPoint,toPoint,date,minOf(r.maxWalkMeters,1_000).toDouble(),origin,destination)
             }
             val candidates=mutableListOf<GoldenTimetableCandidate>()
+            val samples = BusTimingStore(buses.store).read()
+            val now = System.currentTimeMillis()
+            val walkingByStops = mutableMapOf<Pair<String,String>, Triple<List<WalkingLeg>,Pair<Int?,Int?>,Boolean>>()
+            val searchFrom = usual(r.from)?.let { WalkEndpoint("bus:${service.name}:${it.id}",it.name,it.point) } ?: r.from
+            val searchTo = usual(r.to)?.let { WalkEndpoint("bus:${service.name}:${it.id}",it.name,it.point) } ?: r.to
             for(corridor in routesNearBoth) {
                 val route=corridor.document
                 currentCoroutineContext().ensureActive()
@@ -162,18 +167,43 @@ class JourneyPlannerModel(app: Application): AndroidViewModel(app) {
                 val (timetable,cached)=try { buses.timetable(service,route,day) }
                     catch(e: Exception) { if(e is CancellationException) throw e;failed++;continue }
                 val departures=BusDiscovery.goldenMatches(timetable,origin,destination,date,after,corridor)
-                if(departures.isNotEmpty()) candidates+=GoldenTimetableCandidate(timetable,cached,departures)
+                val timings = withContext(Dispatchers.Default) {
+                    BusDiscovery.goldenStopTimings(departures,corridor,snapshot,date,searchFrom,searchTo,r.maxWalkMeters,samples,now)
+                }
+                for (match in departures) {
+                    val j = match.journey
+                    val timing = timings[j.trip.id] ?: continue
+                    if (timing.boardingAt < requestAt) continue
+                    val routeStops = timing.board.id to timing.alight.id
+                    val walk = walkingByStops[routeStops] ?: walks(r,timing.board,timing.alight).also { walkingByStops[routeStops] = it }
+                    val estimate = JourneyComparison.estimate(requestAt,timing.boardingAt,timing.minutes,walk.second.first,walk.second.second,buffer=3)
+                    if (r.allDay || estimate.canCatch != false) {
+                        fun pin(endpoint: WalkEndpoint) = snapshot.stops.firstOrNull { "bus:${service.name}:${it.id}" == endpoint.id }
+                        val mapped = j.copy(board=pin(timing.board),alight=pin(timing.alight))
+                        options += PlannerOption("golden-estimate:${route.id}:${j.trip.id}", service,null,null,mapped,walk.first,estimate,emptyList(),
+                            timetable.fetchedAt,cached || walk.third,"Surveyed stop locations · times are estimates where marked.",
+                            goldenReference=match,busTiming=timing)
+                    }
+                }
+                val references = departures.filter { it.journey.trip.id !in timings }
+                if(references.isNotEmpty()) candidates+=GoldenTimetableCandidate(timetable,cached,references)
             }
             val timed=candidates.filter { it.departures.isNotEmpty() }.distinctBy { candidate ->
                 candidate.timetable.route.title to candidate.departures.map { it.departure to it.arrival }
             }
             val issue=when {
+                options.isNotEmpty() -> null
                 timed.isNotEmpty() -> "Golden Arrow shows published times at major stops. Open a trip to check your boarding and drop-off points."
                 routesNearBoth.isNotEmpty() && failed==0 -> "No published departures match these places in this direction at the selected time."
                 failed>0 -> "Golden Arrow timetables could not be loaded. Try again or check the operator’s timetables."
                 else -> "No matching published Golden Arrow timetable was found for these places."
             }
-            return PlannerSection(service,issue=issue,searchedRoutes=routesNearBoth.size,candidates=timed.ifEmpty { candidates })
+            val choices = options.distinctBy { option ->
+                val j = option.bus!!
+                Triple(j.trip.calls, option.board, option.alight)
+            }
+            return PlannerSection(service,rank(choices,r),issue=issue,searchedRoutes=routesNearBoth.size,
+                candidates=if(choices.isEmpty()) timed.ifEmpty { candidates } else emptyList())
         }
         val note=buildList { if(routes.size>6) add("Checked 6 of ${routes.size} candidate routes; narrow the stops for wider coverage.");if(failed>0) add("$failed timetable checks failed.");add("Direct trips only; bus transfers are not searched.") }.joinToString(" ")
         return PlannerSection(service,rank(options,r),if(options.isEmpty()) (if(r.allDay) "No supported trips were returned for this date. Missing data does not prove there is no service. $note" else "No supported published trip you can catch was found after ${r.time}. $note") else note,routes.take(6).size)
