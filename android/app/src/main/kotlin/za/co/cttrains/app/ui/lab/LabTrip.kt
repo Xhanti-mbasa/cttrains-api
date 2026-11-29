@@ -18,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -47,6 +48,8 @@ fun LabTripScreen(
     feature: FeatureState, features: FeatureViewModel, directions: DirectionsModel, onMap: () -> Unit, onDirections: () -> Unit, onSaved: () -> Unit,
 ) {
     val c = LocalLab.current
+    val bus = option.bus
+    val reference = option.goldenReference
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
@@ -110,7 +113,7 @@ fun LabTripScreen(
                 style = LabType.small, color = c.muted)
             if (option.cached) StaleChip("Saved timetable, refresh may differ")
         }
-        Surface(onClick = onMap, modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp).testTag("lab-trip-map"), shape = LabCardShape, color = c.chip) {
+        if (reference == null) Surface(onClick = onMap, modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp).testTag("lab-trip-map"), shape = LabCardShape, color = c.chip) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(Icons.Outlined.Map, null, tint = c.ink)
                 Column(Modifier.weight(1f)) {
@@ -119,7 +122,8 @@ fun LabTripScreen(
                 }
             }
         }
-        LabCard {
+        if (bus != null) BusTripTimes(bus, reference, from, to, option.notice)
+        else LabCard {
             steps.forEachIndexed { i, step -> TimelineRow(step, last = i == steps.lastIndex) }
             if (steps.isEmpty()) Text("This trip has no timed stops to show.", style = LabType.small, color = c.muted)
             Row {
@@ -153,15 +157,11 @@ fun LabTripScreen(
                 }
             }
             error?.let { Text(it, style = LabType.small, color = c.signal) }
-        } else LabCard {
-            LabSectionTitle("Bus trips")
-            Text("Published ${option.service.labMode().label} timetable. Confirm the stop and current operation before you travel; saving bus trips is not available yet.",
-                style = LabType.small, color = c.muted)
         }
 
-        if (feature.extras.beta.uberHandoff) UberHandoffCard(option, from, to, state.stations, now)
+        if (reference == null && feature.extras.beta.uberHandoff) UberHandoffCard(option, from, to, state.stations, now)
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (reference == null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedButton(onClick = {
                 directions.preview({ DirectionsPlans.option(option, model.state.value, feature) }) {
                     if (option.rail != null) { features.showTrainMap(); features.usePlannedWalks(option.walks); present() }
@@ -175,12 +175,53 @@ fun LabTripScreen(
                 JourneySharing.itinerary(DirectionsPlans.option(option, model.state.value, feature), option.service, feature.extras.localName, System.currentTimeMillis())
             }
         }
-        Text("Times are published schedules. Trains can leave early or late and platforms can change; check Updates & delays.",
+        Text(if (bus == null) "Times are published schedules. Trains can leave early or late and platforms can change; check Updates & delays."
+            else "Times are published schedules. Confirm the stop and current operation before you travel.",
             style = LabType.small, color = c.muted)
     }
     if (moreOptions) option.rail?.let { rail ->
         JourneyScheduleSheet(option.query!!, rail, model, initialAccess = access ?: 0, initialLeaveFrom = from?.label.orEmpty(),
             accessEndpoint = from, initialWalk = option.walks.firstOrNull { it.from == from }) { moreOptions = false }
+    }
+}
+
+@Composable
+private fun BusTripTimes(bus: BusJourney, reference: GoldenDeparture?, from: WalkEndpoint?, to: WalkEndpoint?, notice: String) {
+    val c = LocalLab.current
+    val uri = LocalUriHandler.current
+    val calls = bus.trip.calls
+    val boardTimeKnown = reference?.boardingTimePublished != false
+    val alightTimeKnown = reference?.alightingTimePublished != false
+    LabCard(Modifier.testTag("lab-bus-trip-times")) {
+        ModeBadge(bus.timetable.service.labMode(), bus.trip.route)
+        LabSectionTitle("Your ride")
+        Text("Board: ${if (boardTimeKnown) bus.board?.name ?: bus.departure.name else from?.label ?: "Requested stop"}", style = LabType.bodyStrong, color = c.ink)
+        Text(if (boardTimeKnown) "Scheduled ${bus.departure.time}" else "Boarding time and exact stop need confirmation", style = LabType.small, color = c.muted)
+        Text("Get off: ${if (alightTimeKnown) bus.alight?.name ?: bus.arrival.name else to?.label ?: "Requested stop"}", style = LabType.bodyStrong, color = c.ink)
+        Text(if (alightTimeKnown) "Scheduled ${bus.arrival.time}" else "Drop-off time and exact stop need confirmation", style = LabType.small, color = c.muted)
+        if (notice.isNotBlank()) Text(notice, style = LabType.small, color = c.muted)
+    }
+    LabCard {
+        LabSectionTitle("Full published bus route")
+        Text("${calls.first().name} → ${calls.last().name}", style = LabType.bodyStrong, color = c.ink)
+        if (reference != null) Text("Golden Arrow publishes selected timing points. Other stops may be served between them.", style = LabType.small, color = c.muted)
+        calls.forEachIndexed { index, call ->
+            val label = when {
+                index == bus.boardIndex && boardTimeKnown -> "Board"
+                index == bus.alightIndex && alightTimeKnown -> "Get off"
+                index == 0 -> "Bus starts here"
+                index == calls.lastIndex -> "Bus ends here"
+                else -> ""
+            }
+            TimelineRow(TripStep(call.time, call.name, label, when (index) {
+                0 -> Kind.BOARD
+                calls.lastIndex -> Kind.ARRIVE
+                else -> Kind.FINISH
+            }), last = index == calls.lastIndex)
+        }
+        if (bus.timetable.service == TransportService.GOLDEN_ARROW) {
+            LabSecondaryButton("Open Golden Arrow timetable", { runCatching { uri.openUri(bus.timetable.route.url) } }, Modifier.fillMaxWidth())
+        }
     }
 }
 

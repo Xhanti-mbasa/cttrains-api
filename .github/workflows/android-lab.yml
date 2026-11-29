@@ -33,7 +33,7 @@ jobs:
           java-version: "17"
       - uses: android-actions/setup-android@v3
         with:
-          packages: "platform-tools platforms;android-36 build-tools;35.0.0"
+          packages: "platform-tools platforms;android-37 build-tools;35.0.0"
           log-accepted-android-sdk-licenses: false
       - uses: gradle/actions/setup-gradle@v4
       - name: Regular edition still builds and passes core tests and lint
@@ -48,7 +48,7 @@ jobs:
           "${ANDROID_HOME}/build-tools/35.0.0/aapt2" dump badging lab-dist/*.apk | grep -E "^package:|application-label:" | tee lab-dist/identity.txt
           grep -q "name='za.co.cttrains.app.experimental'" lab-dist/identity.txt
           grep -q "application-label:'CT Trains Lab'" lab-dist/identity.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         continue-on-error: true
         timeout-minutes: 2
         with:
@@ -60,7 +60,7 @@ jobs:
         if: ${{ !cancelled() }}
         continue-on-error: true
         timeout-minutes: 2
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: lab-check-reports
           retention-days: 7
@@ -81,7 +81,7 @@ jobs:
           java-version: "17"
       - uses: android-actions/setup-android@v3
         with:
-          packages: "platform-tools platforms;android-36 build-tools;35.0.0"
+          packages: "platform-tools platforms;android-37 build-tools;35.0.0"
           log-accepted-android-sdk-licenses: false
       - uses: gradle/actions/setup-gradle@v4
       - name: Reclaim disk space for the Android emulator
@@ -107,7 +107,7 @@ jobs:
         if: ${{ !cancelled() }}
         continue-on-error: true
         timeout-minutes: 2
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: lab-ui-screenshots
           retention-days: 7

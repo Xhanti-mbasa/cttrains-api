@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
           cache: pip
@@ -83,7 +83,7 @@ jobs:
           chmod +x bundle/CT-Trains-Desktop/install-linux.sh
           tar -C bundle -czf CT-Trains-Desktop-0.1.0-linux-x86_64.tar.gz CT-Trains-Desktop
           sha256sum CT-Trains-Desktop-0.1.0-linux-x86_64.tar.gz > CT-Trains-Desktop-0.1.0-linux-x86_64.tar.gz.sha256
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: cttrains-desktop-linux
           path: |
@@ -96,7 +96,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - run: python -m pip install -r desktop/requirements-build.txt
@@ -110,7 +110,7 @@ jobs:
           New-Item -ItemType Directory bundle
           Copy-Item dist\CT-Trains-Desktop.exe,README.md,assets\HELP.txt bundle\
           Compress-Archive -Path bundle\* -DestinationPath CT-Trains-Desktop-0.1.0-windows-x86_64.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: cttrains-desktop-windows
           path: desktop/CT-Trains-Desktop-0.1.0-windows-x86_64.zip
@@ -122,7 +122,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: cttrains-desktop-*
           merge-multiple: true
