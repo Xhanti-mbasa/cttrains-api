@@ -430,7 +430,7 @@ internal fun DepartureTimePicker(time: String, onDismiss: () -> Unit, trainOnly:
 private fun TimeDropdown(label: String, values: List<Int>, selected: Int, modifier: Modifier, onSelected: (Int) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     ExposedDropdownMenuBox(expanded, { expanded = !expanded }, modifier) {
-        OutlinedTextField(value = selected.toString().padStart(2, '0'), onValueChange = {}, readOnly = true, label = { Text(label) }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) }, modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth())
+        OutlinedTextField(value = selected.toString().padStart(2, '0'), onValueChange = {}, readOnly = true, label = { Text(label) }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) }, modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth())
         ExposedDropdownMenu(expanded, { expanded = false }) {
             values.forEach { value -> DropdownMenuItem(text = { Text(value.toString().padStart(2, '0')) }, onClick = { onSelected(value); expanded = false }) }
         }
