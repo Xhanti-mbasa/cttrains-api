@@ -1,5 +1,5 @@
 # ── Stage 1: Install dependencies ───────────────────────────────────────────
-FROM node:22-alpine AS builder
+FROM node:26-alpine AS builder
 
 WORKDIR /app
 
@@ -7,7 +7,7 @@ COPY package*.json ./
 RUN npm ci --omit=dev --ignore-scripts
 
 # ── Stage 2: Runtime image ───────────────────────────────────────────────────
-FROM node:22-alpine
+FROM node:26-alpine
 
 # dumb-init for proper signal handling
 RUN apk add --no-cache dumb-init
