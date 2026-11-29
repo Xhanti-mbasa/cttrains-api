@@ -27,7 +27,9 @@ fun quoted(value: String) = "\"" + value.replace("\\", "\\\\").replace("\"", "\\
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 android {
     namespace = "za.co.cttrains.app"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 0 }
+    }
     defaultConfig {
         applicationId = if (experimentalEdition) "za.co.cttrains.app.experimental" else "za.co.cttrains.app"
         resValue("string", "app_name", if (experimentalEdition) "CT Trains Lab" else "CT Trains")
