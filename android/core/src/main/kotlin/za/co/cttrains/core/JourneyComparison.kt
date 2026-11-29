@@ -4,6 +4,8 @@ import kotlinx.serialization.Serializable
 import java.time.LocalDate
 import java.time.LocalTime
 import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.hypot
 
 /** A personal confirmation binds a published timed call to one survey point, never a guessed name match. */
 @Serializable data class BusStopLink(val service: TransportService,val routeId: String,val callId: String,val stopId: String,val confirmedAt: Long)
@@ -32,7 +34,9 @@ object JourneyComparison {
     }
 }
 
-data class GoldenCorridor(val document: BusRouteDocument,val departureArea: String="",val arrivalArea: String="")
+data class GoldenCorridor(val document: BusRouteDocument,val departureArea: String="",val arrivalArea: String="",val surveyed: Boolean=false)
+
+data class GoldenDeparture(val journey: BusJourney, val boardingTimePublished: Boolean, val alightingTimePublished: Boolean)
 
 object BusDiscovery {
     // PRASA locates Unibell station in Belhar. Area names help find PDFs without assigning a boarding pin.
@@ -45,57 +49,89 @@ object BusDiscovery {
         }
     }
 
+    // These labels are used to associate corridor names, never to assign an individual stop time.
+    private fun goldenCorridorArea(name: String): String = when (val area = goldenArea(name)) {
+        "electriccity", "bluedowns" -> "bluedowns"
+        else -> area
+    }
+
+    private data class Projection(val distance: Double, val along: Double)
+
+    private fun project(point: GeoPoint, path: List<GeoPoint>): Projection? {
+        val metresLat = 111_195.0
+        val metresLon = metresLat * cos(Math.toRadians(point.latitude))
+        var passed = 0.0
+        var best: Projection? = null
+        for ((a, b) in path.zipWithNext()) {
+            val ax = (a.longitude - point.longitude) * metresLon
+            val ay = (a.latitude - point.latitude) * metresLat
+            val dx = (b.longitude - a.longitude) * metresLon
+            val dy = (b.latitude - a.latitude) * metresLat
+            val length = hypot(dx, dy)
+            if (length == 0.0) continue
+            val fraction = (-(ax * dx + ay * dy) / (length * length)).coerceIn(0.0, 1.0)
+            val distance = hypot(ax + fraction * dx, ay + fraction * dy)
+            if (best == null || distance < best.distance) best = Projection(distance, passed + fraction * length)
+            passed += length
+        }
+        return best
+    }
+
     /** Find published corridor documents by known area names or nearby survey geometry. */
     fun goldenCandidates(snapshot: BusSnapshot,from: GeoPoint,to: GeoPoint,date: LocalDate,radius: Double=1500.0,fromName: String="",toName: String=""): List<GoldenCorridor> {
         if(snapshot.service!=TransportService.GOLDEN_ARROW) return emptyList()
         val start=goldenArea(fromName)
         val end=goldenArea(toName)
         val corridors=snapshot.shapes.mapNotNull { shape ->
-            val names=shape.name.substringAfter(":",shape.name).split(Regex("\\s+to\\s+",RegexOption.IGNORE_CASE)).map(::goldenArea)
-            if(names.size!=2 || names.any { it.isBlank() } || shape.points.isEmpty()) return@mapNotNull null
-            fun nearest(point: GeoPoint)=shape.points.indices.minBy { NearbySuggestions.distance(point,shape.points[it]) }
-            val a=nearest(from)
-            val b=nearest(to)
-            val access=NearbySuggestions.distance(from,shape.points[a])
-            val egress=NearbySuggestions.distance(to,shape.points[b])
-            if(access>radius || egress>radius) return@mapNotNull null
-            val direction=when {
-                a<b -> names
-                a>b -> names.asReversed()
-                else -> emptyList()
-            }
-            Triple(names,direction,access+egress)
-        }
+            val names=shape.name.substringAfter(":",shape.name).split(Regex("\\s+to\\s+",RegexOption.IGNORE_CASE))
+                .map { it.split(Regex("\\s+via\\s+", RegexOption.IGNORE_CASE), limit=2).first() }
+                .map(::goldenCorridorArea)
+            if(names.size!=2 || names.any { it.isBlank() } || names[0]==names[1]) return@mapNotNull null
+            val a=project(from,shape.points) ?: return@mapNotNull null
+            val b=project(to,shape.points) ?: return@mapNotNull null
+            if(a.distance>radius || b.distance>radius || kotlin.math.abs(a.along-b.along)<75.0) return@mapNotNull null
+            val direction=if(a.along<b.along) names else names.asReversed()
+            Triple(names.toSet(),direction,a.distance+b.distance)
+        }.groupBy { it.first }
         return snapshot.routes.filter { it.validFor(date) }.mapNotNull { route ->
-            val areas=route.title.split(Regex("\\s*[-–—]\\s*")).map(::goldenArea)
+            val names=route.title.split(Regex("\\s*[-–—]\\s*"))
+            val areas=names.map(::goldenArea)
             if(start.isNotBlank() && end.isNotBlank() && start!=end && start in areas && end in areas)
                 return@mapNotNull GoldenCorridor(route,start,end) to -1.0
-            val title=stationKey(route.title)
-            val match=corridors.filter { (names,_,_) -> names.all(title::contains) }.minByOrNull { it.third } ?: return@mapNotNull null
-            GoldenCorridor(route,match.second.getOrElse(0) { "" },match.second.getOrElse(1) { "" }) to match.third
-        }.sortedBy { it.second }.map { it.first }.distinctBy { (doc) -> "${doc.id.substringBefore(':')}:${doc.validFrom}:${doc.validUntil}" }.take(8)
+            val ends=names.map(::goldenCorridorArea)
+            val shapes=corridors.entries.filter { (key, _) -> ends.firstOrNull() in key && ends.lastOrNull() in key }
+                .flatMap { it.value }
+            val match=shapes.minByOrNull { it.third } ?: return@mapNotNull null
+            GoldenCorridor(route,match.second.first(),match.second.last(),surveyed=true) to match.third
+        }.sortedBy { it.second }.map { it.first }.distinctBy { it.document.url }.take(8)
     }
-    /** Published times on a nearby corridor, without joining PDF names to surveyed stops. */
-    fun goldenDepartures(timetable: BusTimetable, fromName: String, toName: String, date: LocalDate, after: String, corridor: GoldenCorridor?=null): List<BusJourney> {
+
+    /** PDF times belong to published points. Survey geometry can limit direction but never supplies a time. */
+    fun goldenMatches(timetable: BusTimetable, fromName: String, toName: String, date: LocalDate, after: String,
+                      corridor: GoldenCorridor?=null): List<GoldenDeparture> {
         if(timetable.service!=TransportService.GOLDEN_ARROW || !timetable.day.equals(date.dayOfWeek.name,true) || !timetable.route.validFor(date))
             return emptyList()
-        val names = timetable.trips.flatMap { trip -> trip.calls.map { goldenArea(it.name) } }.toSet()
-        val origin = goldenArea(fromName).takeIf { it in names }
-        val destination = goldenArea(toName).takeIf { it in names }
-        // When one end has a published name, use the survey only to identify the onward direction.
-        val boardArea = origin ?: corridor?.departureArea?.takeIf { destination != null && it in names }
-        val alightArea = destination ?: corridor?.arrivalArea?.takeIf { origin != null && it in names }
         return timetable.trips.mapNotNull { trip ->
             if (trip.validFrom != null && date < LocalDate.parse(trip.validFrom)) return@mapNotNull null
-            val end = if (alightArea == null) trip.calls.lastIndex else trip.calls.indexOfLast { goldenArea(it.name) == alightArea }
-            val start = (0 until end).firstOrNull { i ->
-                val call = trip.calls[i]
-                call.time >= after && (boardArea == null || goldenArea(call.name) == boardArea)
-            } ?: return@mapNotNull null
-            BusJourney(timetable, trip, start, end, null, null)
-        }.distinctBy { it.departure.id to it.arrival.id to (it.departure.time to it.arrival.time) }
-            .sortedWith(compareBy({ it.departure.time }, { it.arrival.time }))
+            val requestedBoard=trip.calls.indexOfFirst { goldenArea(it.name)==goldenArea(fromName) }
+            val requestedAlight=trip.calls.indexOfLast { goldenArea(it.name)==goldenArea(toName) }
+            if (requestedBoard>=0 && requestedAlight>=0 && requestedAlight<=requestedBoard) return@mapNotNull null
+            if ((requestedBoard<0 || requestedAlight<0) && corridor?.surveyed!=true) return@mapNotNull null
+            val start=if(requestedBoard>=0) requestedBoard else trip.calls.indexOfFirst { goldenCorridorArea(it.name)==corridor?.departureArea }
+            val end=if(requestedAlight>=0) requestedAlight else trip.calls.indexOfLast { goldenCorridorArea(it.name)==corridor?.arrivalArea }
+            if(start<0 || end<=start) return@mapNotNull null
+            val board=trip.calls[start]
+            val alight=trip.calls[end]
+            if ((if(requestedBoard>=0) board.time else alight.time) < after) return@mapNotNull null
+            GoldenDeparture(BusJourney(timetable,trip,start,end,null,null),
+                requestedBoard>=0 && stationKey(board.name)==stationKey(fromName),
+                requestedAlight>=0 && stationKey(alight.name)==stationKey(toName))
+        }.distinctBy { it.journey.trip.calls }
+            .sortedWith(compareBy({ it.journey.departure.time }, { it.journey.arrival.time }))
     }
+
+    fun goldenDepartures(timetable: BusTimetable, fromName: String, toName: String, date: LocalDate, after: String, corridor: GoldenCorridor?=null): List<BusJourney> =
+        goldenMatches(timetable, fromName, toName, date, after, corridor).map { it.journey }
 
     fun routes(snapshot: BusSnapshot,from: GeoPoint,to: GeoPoint,date: LocalDate,links: List<BusStopLink>,radius: Double=1500.0): List<BusRouteDocument> {
         val a=snapshot.stops.mapNotNull { stop -> NearbySuggestions.distance(from,stop.point).takeIf { it<=radius }?.let { stop to it } }
