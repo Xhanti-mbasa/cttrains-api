@@ -31,7 +31,7 @@ class CommuteUpgradeUiTest {
         app.onNodeWithTag("lab-tab-mine").performClick()
         app.onNodeWithText("All places").performClick()
         app.onNodeWithTag("edit-address:Home").performScrollTo().performClick()
-        app.onNodeWithText("Search places, stations or stops").performTextInput("Salt River")
+        app.onNodeWithTag("journey-place-search").performTextInput("Salt River")
         // The search field also contains the typed text; pick the result row, not the field.
         app.onNode(hasText("Salt River") and hasClickAction() and !hasSetTextAction()).performClick()
         app.onNodeWithText("Confirm Home address").assertIsDisplayed()

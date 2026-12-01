@@ -368,7 +368,7 @@ internal fun findLabel(services: Set<TransportService>): String=when {
         LazyColumn(Modifier.fillMaxWidth().imePadding(),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             item {
                 Text(if(start) "Where are you?" else "Where do you want to go?",style=MaterialTheme.typography.titleLarge)
-                OutlinedTextField(query,{ query=it.take(120) },label={ Text("Place, stop, coordinates or Plus Code") },placeholder={ Text("e.g. Bella Vista, Bellville, Home") },singleLine=true,modifier=Modifier.fillMaxWidth())
+                OutlinedTextField(query,{ query=it.take(120) },label={ Text("Place, stop, coordinates or Plus Code") },placeholder={ Text("e.g. Bella Vista, Bellville, Home") },singleLine=true,modifier=Modifier.fillMaxWidth().testTag("journey-place-search"))
                 FilledTonalButton(onClick={
                     val p=train.currentPosition
                     if(p!=null) onSelect(WalkEndpoint("current","Current location",GeoPoint(p.latitude,p.longitude)))
