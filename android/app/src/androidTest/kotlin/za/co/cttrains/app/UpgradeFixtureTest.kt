@@ -30,7 +30,10 @@ class UpgradeFixtureTest {
             store.updatePreferences { it.copy(routes=listOf(SavedRoute("Salt River","Unibell")),favoriteStations=listOf("Unibell"),theme="Dark",mapMode="stations") }
             val id=store.preferences.first().profileId
             store.writeLocal("upgrade-profile",id)
-            feature.update { it.copy(localName="Upgrade fixture",spots=listOf(MarkedSpot("upgrade-home","Home",null,GeoPoint(-33.94,18.63),"Home",createdAt=1,preferredStation="Unibell"))) }
+            // Seed as JSON rather than LocalExtras.copy: the seed runs against the older installed app,
+            // whose LocalExtras has fewer fields, so a copy compiled from current source can't link there.
+            val spot=feature.json.encodeToString(MarkedSpot("upgrade-home","Home",null,GeoPoint(-33.94,18.63),"Home",createdAt=1,preferredStation="Unibell"))
+            store.writeLocal("extras","{\"localName\":\"Upgrade fixture\",\"spots\":[$spot]}")
             store.cache(CachedSearch(query,listOf(journey),System.currentTimeMillis(),null,"cttrains-web"))
             store.saveJourney(ScheduledJourney("upgrade-trip",id,query,journey,"cttrains-web",System.currentTimeMillis(),System.currentTimeMillis()))
             UpdateStore(context).save(UpdateSettings(beta=true,token="synthetic_upgrade_token"))
