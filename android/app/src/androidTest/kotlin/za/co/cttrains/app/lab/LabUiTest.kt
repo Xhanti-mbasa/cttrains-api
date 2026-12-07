@@ -56,9 +56,24 @@ class LabUiTest {
         UiScreenshots.save("lab-plan")
     }
 
+    @Test fun riderCardToolsAreOptInPerOperator() {
+        app.onNodeWithTag("lab-tab-mine").performClick()
+        scrollTo("lab-mine", "lab-mine-cards")
+        app.onNodeWithTag("lab-mine-cards").performClick()
+        app.onNodeWithTag("rider-cards").assertIsDisplayed()
+        app.onAllNodesWithTag("rider-estimate-MYCITI").assertCountEquals(0)
+        app.onNodeWithTag("rider-beta-MYCITI").performClick()
+        app.waitUntil(5_000) { app.onAllNodesWithTag("rider-estimate-MYCITI").fetchSemanticsNodes().isNotEmpty() }
+        app.onAllNodesWithTag("rider-estimate-GOLDEN_ARROW").assertCountEquals(0)
+        app.onNodeWithTag("rider-tap-MYCITI").assertIsDisplayed()
+        UiScreenshots.save("lab-cards")
+        app.onNodeWithTag("rider-beta-MYCITI").performClick()
+        app.waitUntil(5_000) { app.onAllNodesWithTag("rider-estimate-MYCITI").fetchSemanticsNodes().isEmpty() }
+    }
+
     @Test fun everyRegularCapabilityIsReachableFromMine() {
         app.onNodeWithTag("lab-tab-mine").performClick()
-        val routes = listOf("upcoming", "trips", "budget", "buses", "map", "alerts", "directions", "widgets", "community", "whatsapp", "settings", "app-updates")
+        val routes = listOf("upcoming", "trips", "budget", "cards", "buses", "map", "alerts", "directions", "widgets", "community", "whatsapp", "settings", "app-updates")
         for (route in routes) {
             scrollTo("lab-mine", "lab-mine-$route")
             app.onNodeWithTag("lab-mine-$route").performClick()

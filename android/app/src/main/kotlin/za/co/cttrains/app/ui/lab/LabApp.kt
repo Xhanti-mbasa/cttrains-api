@@ -57,7 +57,7 @@ private fun placeOf(route: String): LabPlace = when {
 }
 
 private val Titles = mapOf(
-    "alerts" to "Updates & delays", "budget" to "Fares & budget", "buses" to "Buses · beta", "trips" to "Rides & safety trips",
+    "alerts" to "Updates & delays", "budget" to "Fares & budget", "cards" to "Cards & rides", "buses" to "Buses · beta", "trips" to "Rides & safety trips",
     "places" to "Your places", "upcoming" to "Saved trips & reminders", "settings" to "Privacy & data", "developer" to "Developer options",
     "whatsapp" to "WhatsApp updates", "community" to "Community", "directions" to "Directions", "app-updates" to "App updates",
     "ride-departures" to "Your ride", "widgets" to "Widgets & cards", "trip" to "Trip", "station" to "Trains at a station",
@@ -256,6 +256,7 @@ fun LabApp(state: TrainState, model: TrainViewModel) {
                 composable("upcoming") { UpcomingScreen(state, model) }
                 composable("developer") { za.co.cttrains.app.developer.DeveloperScreen(developer, feature, features, model) { push("settings") } }
                 composable("budget") { BudgetScreen(state, model) { go("plan") } }
+                composable("cards") { za.co.cttrains.app.ui.cards.RiderCardsScreen(feature, features) }
                 composable("alerts") { AlertsScreen(state, model) }
                 composable("buses") {
                     BusScreen(feature, features, { push("trips") }) { service, busRoute ->

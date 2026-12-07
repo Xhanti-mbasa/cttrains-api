@@ -81,7 +81,7 @@ import za.co.cttrains.core.CardReadResult
  * showing the balance. Listens for cards only while the sheet is open.
  */
 @Composable
-fun CardTapSheet(onDismiss: () -> Unit) {
+fun CardTapSheet(onDismiss: () -> Unit, onSave: ((CardReadResult.Balance) -> Unit)? = null) {
     val context = LocalContext.current
     val scanner = remember { TransitCardScanner(context) }
     val activity = remember(context) { context.findActivity() }
@@ -96,13 +96,15 @@ fun CardTapSheet(onDismiss: () -> Unit) {
             onAgain = scanner::again,
             onOpenNfcSettings = { context.startActivity(Intent(Settings.ACTION_NFC_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
             onClose = onDismiss,
+            onSave = onSave,
         )
     }
 }
 
 /** The sheet's content without the sheet, so screens and previews can host it directly. */
 @Composable
-fun CardTapContent(state: CardScanState, onAgain: () -> Unit, onOpenNfcSettings: () -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier) {
+fun CardTapContent(state: CardScanState, onAgain: () -> Unit, onOpenNfcSettings: () -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier,
+                   onSave: ((CardReadResult.Balance) -> Unit)? = null) {
     val reduceMotion = rememberReduceMotion()
     Column(
         modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 24.dp).navigationBarsPadding(),
@@ -126,9 +128,13 @@ fun CardTapContent(state: CardScanState, onAgain: () -> Unit, onOpenNfcSettings:
         }
         when (state) {
             CardScanState.NfcOff -> Button(onClick = onOpenNfcSettings) { Text("Open NFC settings") }
-            is CardScanState.Done -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(onClick = onClose) { Text("Done") }
-                Button(onClick = onAgain) { Text("Check another card") }
+            is CardScanState.Done -> Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val balance = state.result as? CardReadResult.Balance
+                if (balance != null && onSave != null) Button(onClick = { onSave(balance); onClose() }) { Text("Save as my card balance") }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton(onClick = onClose) { Text("Done") }
+                    OutlinedButton(onClick = onAgain) { Text("Check another card") }
+                }
             }
             else -> OutlinedButton(onClick = onClose) { Text("Cancel") }
         }
@@ -270,7 +276,7 @@ private fun cardName(operator: CardOperator, generation: CardGeneration) = when 
 
 private fun rands(cents: Long) = "R%d.%02d".format(cents / 100, cents % 100)
 
-private fun cardBrush(operator: CardOperator): Brush = when (operator) {
+internal fun cardBrush(operator: CardOperator): Brush = when (operator) {
     CardOperator.MYCITI -> Brush.linearGradient(listOf(Color(0xFF0B4F6C), Color(0xFF138A8A), Color(0xFF2BB3A3)))
     CardOperator.GOLDEN_ARROW -> Brush.linearGradient(listOf(Color(0xFF8A5A00), Color(0xFFC99A2E), Color(0xFFF0C75E)))
     CardOperator.UNKNOWN -> Brush.linearGradient(listOf(Color(0xFF3A3F47), Color(0xFF5B626D)))

@@ -106,6 +106,20 @@ class FeatureViewModel(app: Application): AndroidViewModel(app) {
     fun pinStop(endpoint: WalkEndpoint,pinned: Boolean)=viewModelScope.launch(handler) {
         store.update { it.copy(stopChoices=StopChoices.setPinned(it.stopChoices,endpoint.id,endpoint.label.take(100),endpoint.point,pinned,System.currentTimeMillis())) }
     }
+    /** Rider tools: each operator is opted into on its own. Turning one off keeps its records until cleared. */
+    fun riderBeta(service: TransportService,on: Boolean)=viewModelScope.launch(handler) {
+        store.update { e -> e.copy(beta=when(service) { TransportService.MYCITI -> e.beta.copy(myCitiRider=on); TransportService.GOLDEN_ARROW -> e.beta.copy(goldenArrowRider=on); TransportService.PRASA -> e.beta }) }
+    }
+    private fun rider(change: (RiderLedger)->RiderLedger)=viewModelScope.launch(handler) {
+        try { store.update { it.copy(rider=change(it.rider)) } }
+        catch(e: IllegalArgumentException) { message(e.message ?: "Check the amount and try again.") }
+    }
+    fun setCardBalance(service: TransportService,cents: Long,source: BalanceSource)=rider { RiderTools.setBalance(it,service,cents,System.currentTimeMillis(),source) }
+    fun recordRide(service: TransportService,from: String,to: String,fareCents: Long?)=rider {
+        RiderTools.recordRide(it,RideRecord(java.util.UUID.randomUUID().toString(),service,System.currentTimeMillis(),from,to,fareCents))
+    }
+    fun deleteRide(id: String)=rider { RiderTools.deleteRide(it,id) }
+    fun clearRider(service: TransportService)=rider { RiderTools.clear(it,service) }
     fun localName(name: String)=viewModelScope.launch(handler) { require(name.length<=80);store.update { it.copy(localName=name.trim()) } }
     fun refresh(service: TransportService,force: Boolean=false) {
         if(!state.value.extras.beta.enabled(service) || service==TransportService.PRASA || jobs[service]?.isActive==true) return

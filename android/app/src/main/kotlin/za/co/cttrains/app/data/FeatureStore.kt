@@ -23,6 +23,8 @@ import za.co.cttrains.core.*
     val busStopLinks: List<BusStopLink> = emptyList(),
     /** Stops, stations and places picked in Plan, with pins. Stays on this phone and in its backups. */
     val stopChoices: List<StopChoice> = emptyList(),
+    /** Personal card balances and ride records (rider tools beta). Not an operator account. */
+    val rider: RiderLedger = RiderLedger(),
 )
 @Serializable data class MatrixSession(val server: String, val userId: String, val token: String, val deviceId: String)
 @Serializable data class BackupLink(val uri: String, val password: String)

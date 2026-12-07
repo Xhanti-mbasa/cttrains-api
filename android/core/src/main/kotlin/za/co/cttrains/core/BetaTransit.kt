@@ -19,7 +19,10 @@ import kotlin.math.*
     val journeyFocus: Boolean = false,val healthSteps: Boolean = false,
     val smartCards: Boolean = true, val homeMap: Boolean = true, val appWidgets: Boolean = false,
     val uberHandoff: Boolean = false,
+    /** Card and ride tools, opted into separately for each operator. */
+    val myCitiRider: Boolean = false, val goldenArrowRider: Boolean = false,
 ) {
+    fun riderTools(service: TransportService) = when (service) { TransportService.PRASA -> false; TransportService.GOLDEN_ARROW -> goldenArrowRider; TransportService.MYCITI -> myCitiRider }
     fun enabled(service: TransportService) = when (service) { TransportService.PRASA -> true; TransportService.GOLDEN_ARROW -> goldenArrow; TransportService.MYCITI -> myCiti }
     fun visible(service: TransportService) = enabled(service) && when (service) { TransportService.PRASA -> showTrains; TransportService.GOLDEN_ARROW -> showGoldenArrow; TransportService.MYCITI -> showMyCiti }
 }
