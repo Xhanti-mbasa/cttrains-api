@@ -48,7 +48,8 @@ class StationBoardUiTest {
                 train.repository.store.cache(CachedSearch(SearchQuery("Unibell", end, date, slot), journeys, System.currentTimeMillis(), null, source))
             }
         }
-        app.onNodeWithTag("lab-train-row").performScrollTo().performClick()
+        app.onNodeWithTag("lab-now").performScrollToNode(hasTestTag("lab-train-row"))
+        app.onNodeWithTag("lab-train-row").performClick()
         app.onNodeWithTag("lab-station-search").performTextInput("Unibell")
         app.onNodeWithTag("lab-station-choice:unibell").performClick()
         app.waitUntil(15_000) { app.onAllNodes(hasTestTag("lab-station-count") and hasText("2")).fetchSemanticsNodes().isNotEmpty() }
