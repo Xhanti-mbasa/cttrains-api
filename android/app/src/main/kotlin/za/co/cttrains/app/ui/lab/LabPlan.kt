@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.DirectionsWalk
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -465,6 +466,7 @@ internal fun OptionCard(option: PlannerOption, from: WalkEndpoint?, fastest: Boo
 @Composable
 internal fun LabPlacePicker(state: TrainState, model: TrainViewModel, feature: FeatureState, features: FeatureViewModel, start: Boolean,
                             onDismiss: () -> Unit, station: String? = null, onStation: () -> Unit = {}, onSelect: (WalkEndpoint) -> Unit) {
+    val pick: (WalkEndpoint) -> Unit = { endpoint -> features.recordStop(endpoint); onSelect(endpoint) }
     val c = LocalLab.current
     var query by remember { mutableStateOf("") }
     var online by rememberSaveable { mutableStateOf(true) }
@@ -476,7 +478,7 @@ internal fun LabPlacePicker(state: TrainState, model: TrainViewModel, feature: F
     }
     LaunchedEffect(waiting, state.currentPosition) {
         val p = state.currentPosition
-        if (waiting && p != null) { waiting = false; onSelect(WalkEndpoint("current", "Current location", GeoPoint(p.latitude, p.longitude))) }
+        if (waiting && p != null) { waiting = false; pick(WalkEndpoint("current", "Current location", GeoPoint(p.latitude, p.longitude))) }
     }
     val saved = remember(feature.extras.spots) { feature.extras.spots.map { WalkEndpoint("spot:${it.id}", it.name, it.point) } }
     val places = remember(state.stations, saved, feature.snapshots, feature.extras.beta) {
@@ -485,13 +487,20 @@ internal fun LabPlacePicker(state: TrainState, model: TrainViewModel, feature: F
             source.stops.map { WalkEndpoint("bus:${service.name}:${it.id}", it.name, it.point) } }
         saved + rail + bus
     }
-    val ranked = remember(places, query) {
-        if (query.isBlank()) emptyList() else places.mapNotNull { p ->
+    // Nearest first when we know where you are (or, for the destination, where you're starting).
+    val reference = state.currentPosition?.let { GeoPoint(it.latitude, it.longitude) } ?: if (!start) feature.access?.point else null
+    val ranked = remember(places, query, reference) {
+        if (query.isBlank()) emptyList() else StopChoices.rank(places.mapNotNull { p ->
             val note = feature.extras.spots.firstOrNull { p.id == "spot:${it.id}" }?.note.orEmpty()
             listOfNotNull(FuzzyPlaces.score(query, p.label), note.takeIf { it.isNotBlank() }?.let { FuzzyPlaces.score(query, it) })
-                .maxOrNull()?.let { p to it + if (p.id.startsWith("spot:")) 60 else 0 }
-        }
-            .sortedByDescending { it.second }.distinctBy { it.first.id }.take(30)
+                .maxOrNull()?.let { StopMatch(p, it, p.point, ownPlace = p.id.startsWith("spot:")) }
+        }.distinctBy { it.item.id }, reference).map { it.item to it.score }
+    }
+    val choices = feature.extras.stopChoices
+    val pinnedIds = remember(choices) { choices.filter { it.pinned }.map { it.id }.toSet() }
+    val quickPicks = remember(choices, feature.extras.beta) {
+        StopChoices.quickPicks(choices).filter { choice -> StopChoices.service(choice.id)?.let { it == TransportService.PRASA || feature.extras.beta.enabled(it) } ?: true }
+            .map { WalkEndpoint(it.id, it.label, it.point) to it }
     }
     val pin = remember(query) { PrecisePlaces.parse(query) }
     val preciseInput = PrecisePlaces.looksLikePin(query)
@@ -522,35 +531,41 @@ internal fun LabPlacePicker(state: TrainState, model: TrainViewModel, feature: F
             if (start) item {
                 ActionRow(Icons.Outlined.MyLocation, if (waiting) "Finding your location…" else "Current location", "Nearest stations and stops are chosen for you") {
                     val p = state.currentPosition
-                    if (p != null) onSelect(WalkEndpoint("current", "Current location", GeoPoint(p.latitude, p.longitude)))
+                    if (p != null) pick(WalkEndpoint("current", "Current location", GeoPoint(p.latitude, p.longitude)))
                     else { waiting = true; permission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) }
                 }
             }
             if (query.isBlank() && saved.isNotEmpty()) item {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    saved.forEach { p -> AssistChip(onClick = { onSelect(p) }, label = { Text(p.label) },
+                    saved.forEach { p -> AssistChip(onClick = { pick(p) }, label = { Text(p.label) },
                         leadingIcon = { Icon(Icons.Outlined.Place, null, Modifier.size(18.dp)) }, modifier = Modifier.heightIn(min = LabTouch)) }
                 }
             }
             if (query.isBlank()) item {
                 val favourites = state.preferences.favoriteStations.mapNotNull { name -> state.stations.firstOrNull { it.mapped && stationKey(it.name) == stationKey(name) } }
                 if (favourites.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    favourites.forEach { st -> AssistChip(onClick = { onSelect(WalkingRoutes.endpoint(st)) }, label = { Text(st.name) },
+                    favourites.forEach { st -> AssistChip(onClick = { pick(WalkingRoutes.endpoint(st)) }, label = { Text(st.name) },
                         leadingIcon = { Icon(Icons.Outlined.Star, null, Modifier.size(18.dp)) }, modifier = Modifier.heightIn(min = LabTouch)) }
                 }
             }
+            if (query.isBlank() && quickPicks.isNotEmpty()) {
+                item(key = "quick-title") { LabSectionTitle("Pinned & frequent") }
+                items(quickPicks, key = { "q-${it.first.id}" }) { (p, choice) ->
+                    val detail = if (choice.pinned) stopKind(p.id) else "${stopKind(p.id)} · chosen ${choice.count} times"
+                    StopRow(p, detail, reference, choice.pinned, onPin = { features.pinStop(p, it) }, modifier = Modifier.testTag("lab-quick-${p.id}")) { pick(p) }
+                }
+            }
             if (pin != null) item {
-                ActionRow(Icons.Outlined.Place, "Use exact location", pin.label, modifier = Modifier.testTag("lab-precise-location")) { onSelect(pin) }
+                ActionRow(Icons.Outlined.Place, "Use exact location", pin.label, modifier = Modifier.testTag("lab-precise-location")) { pick(pin) }
             } else if (preciseInput) item {
                 Text("Use valid latitude and longitude, a full Plus Code, or a short code with Cape Town.", style = LabType.small, color = c.muted)
             }
             issue?.let { item { Text(it, style = LabType.small, color = c.muted) } }
             items(ranked, key = { it.first.id }) { (p, _) ->
-                ActionRow(when { p.id.startsWith("spot:") -> Icons.Outlined.Place; p.id.startsWith("bus:") -> Icons.Outlined.DirectionsBus; else -> Icons.Outlined.Train },
-                    p.label, when { p.id.startsWith("spot:") -> "Your place"; p.id.startsWith("bus:") -> "Bus stop"; else -> "Train station" }) { onSelect(p) }
+                StopRow(p, stopKind(p.id), reference, p.id in pinnedIds, onPin = { features.pinStop(p, it) }) { pick(p) }
             }
             items(suggestions, key = { "a-${it.id}" }) { p ->
-                ActionRow(Icons.Outlined.Map, p.label, "Address") { onSelect(WalkEndpoint("place:${p.id}", p.label.take(100), p.point)) }
+                ActionRow(Icons.Outlined.Map, p.label, "Address") { pick(WalkEndpoint("place:${p.id}", p.label.take(100), p.point)) }
             }
             if (!preciseInput && query.trim().length >= 3 && ranked.isEmpty() && suggestions.isEmpty() && issue == null) item {
                 Text(if (online) "Searching…" else "No station, stop or place matches.", style = LabType.small, color = c.muted)
@@ -563,4 +578,52 @@ internal fun LabPlacePicker(state: TrainState, model: TrainViewModel, feature: F
             }
         }
     }
+}
+
+/** "MyCiTi stop", "Golden Arrow stop", "Train station" or "Your place", from an endpoint id. */
+internal fun stopKind(id: String) = when {
+    id.startsWith("spot:") -> "Your place"
+    else -> when (StopChoices.service(id)) {
+        TransportService.MYCITI -> "MyCiTi stop"
+        TransportService.GOLDEN_ARROW -> "Golden Arrow stop"
+        TransportService.PRASA -> "Train station"
+        null -> "Place"
+    }
+}
+
+/** A stop, station or place in the picker, with its operator, distance and a pin toggle. */
+@Composable
+internal fun StopRow(endpoint: WalkEndpoint, kind: String, reference: GeoPoint?, pinned: Boolean, onPin: (Boolean) -> Unit,
+                     modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val c = LocalLab.current
+    val service = StopChoices.service(endpoint.id)
+    val icon = when {
+        endpoint.id.startsWith("spot:") -> Icons.Outlined.Place
+        service == TransportService.PRASA -> Icons.Outlined.Train
+        service != null -> Icons.Outlined.DirectionsBus
+        else -> Icons.Outlined.Map
+    }
+    val distance = reference?.let { NearbySuggestions.distance(it, endpoint.point) }?.let { m ->
+        if (m < 1_000) "${(m / 10).toInt() * 10} m" else "%.1f km".format(java.util.Locale.ENGLISH, m / 1_000)
+    }
+    Surface(onClick = onClick, modifier = modifier.fillMaxWidth().heightIn(min = 56.dp), shape = LabControlShape, color = c.surface) {
+        Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Icon(icon, null, tint = service?.let { labServiceColor(it, c) } ?: c.ink)
+            Column(Modifier.weight(1f)) {
+                Text(endpoint.label, style = LabType.bodyStrong, color = c.ink)
+                Text(listOfNotNull(kind, distance).joinToString(" · "), style = LabType.small, color = c.muted)
+            }
+            IconToggleButton(checked = pinned, onCheckedChange = onPin, modifier = Modifier.size(LabTouch)) {
+                Icon(if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                    contentDescription = if (pinned) "Unpin ${endpoint.label}" else "Pin ${endpoint.label}", tint = if (pinned) c.ink else c.muted)
+            }
+        }
+    }
+}
+
+private fun labServiceColor(service: TransportService, c: LabColors) = when (service) {
+    TransportService.PRASA -> c.train
+    TransportService.MYCITI -> c.myCiti
+    TransportService.GOLDEN_ARROW -> c.goldenArrow
 }

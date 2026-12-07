@@ -98,6 +98,14 @@ class FeatureViewModel(app: Application): AndroidViewModel(app) {
         if(!current.nearbyUsers) stopNearby()
         if(!current.walkLearning) WalkLearningService.stop(getApplication())
     }
+    /** Counts a stop or place picked in Plan, so frequent ones can be offered before typing. */
+    fun recordStop(endpoint: WalkEndpoint)=viewModelScope.launch(handler) {
+        if(endpoint.id=="current") return@launch
+        store.update { it.copy(stopChoices=StopChoices.record(it.stopChoices,endpoint.id,endpoint.label.take(100),endpoint.point,System.currentTimeMillis())) }
+    }
+    fun pinStop(endpoint: WalkEndpoint,pinned: Boolean)=viewModelScope.launch(handler) {
+        store.update { it.copy(stopChoices=StopChoices.setPinned(it.stopChoices,endpoint.id,endpoint.label.take(100),endpoint.point,pinned,System.currentTimeMillis())) }
+    }
     fun localName(name: String)=viewModelScope.launch(handler) { require(name.length<=80);store.update { it.copy(localName=name.trim()) } }
     fun refresh(service: TransportService,force: Boolean=false) {
         if(!state.value.extras.beta.enabled(service) || service==TransportService.PRASA || jobs[service]?.isActive==true) return
