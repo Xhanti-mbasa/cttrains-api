@@ -49,8 +49,13 @@ class StationBoardModel(app: Application) : AndroidViewModel(app) {
         val date = clock.toLocalDate().toString()
         val key = Triple(station, date, sourceId)
         val previous = current.board?.takeIf { it.station == station && it.date == date && it.sourceId == sourceId }
-        val fresh = previous != null && System.currentTimeMillis() - previous.loadedAt in 0 until 300_000L
-        if (!force && (fresh || current.loading && requestedBoard == key)) return
+        val fresh = previous != null && StationBoard.reusable(previous.loadedAt, System.currentTimeMillis())
+        if (!force && current.loading && requestedBoard == key) return
+        if (!force && fresh) {
+            // Reusing the board must still drop trains that have left since it loaded.
+            mutable.update { it.copy(nextHour = StationBoard.within(previous!!.departures, clock.toLocalTime())) }
+            return
+        }
         boardJob?.cancel()
         requestedBoard = key
         mutable.update { it.copy(station = station, loading = true, issue = null, board = previous,
@@ -60,7 +65,7 @@ class StationBoardModel(app: Application) : AndroidViewModel(app) {
             try {
                 val now = clock.toLocalTime()
                 val start = RailDay.slotAtOrBefore(now.toString().take(5))
-                val until = now.plusMinutes(60).let { if (it.isBefore(now)) "23:59" else it.toString().take(5) }
+                val until = StationBoard.counterUntil(now)
                 val board = trains.stationBoard(station, catalog, date, sourceId, start, until)
                 val next = StationBoard.within(board.departures, now)
                 mutable.update { it.copy(board = board, nextHour = next, loading = false,

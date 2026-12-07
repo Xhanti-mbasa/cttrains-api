@@ -101,6 +101,22 @@ object StationBoard {
     }
 
     /** Scheduled departures from [now] up to [minutes] later (default: the next hour). */
+    /** How long a loaded station board is reused before the source is asked again. */
+    const val REUSE_MILLIS = 300_000L
+
+    /** True while a board loaded at [loadedAtMillis] may be reused at [nowMillis]. */
+    fun reusable(loadedAtMillis: Long, nowMillis: Long): Boolean = nowMillis - loadedAtMillis in 0 until REUSE_MILLIS
+
+    /**
+     * Latest departure a counter board must include so its next-hour window stays complete for the
+     * whole time the board is reused. Runs to the end of the day when the window crosses midnight.
+     */
+    fun counterUntil(now: LocalTime): String {
+        val base = now.withSecond(0).withNano(0)
+        val end = base.plusMinutes(60 + REUSE_MILLIS / 60_000)
+        return if (end.isBefore(base)) "23:59" else end.toString().take(5)
+    }
+
     fun within(departures: List<StationDeparture>, now: LocalTime, minutes: Long = 60): List<StationDeparture> {
         val start = now.withSecond(0).withNano(0)
         val end = start.plusMinutes(minutes)

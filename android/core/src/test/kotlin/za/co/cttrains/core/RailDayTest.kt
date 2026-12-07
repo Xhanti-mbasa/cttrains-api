@@ -70,4 +70,24 @@ class RailDayTest {
         assertNull(StationBoard.find("bus", board))
         assertNull(StationBoard.trainKey("Cape Town"))
     }
+
+    @Test fun counterBoardCoversTheHourForTheWholeReuseWindow() {
+        assertEquals("08:05", StationBoard.counterUntil(LocalTime.of(7, 0, 41)))
+        assertEquals("23:59", StationBoard.counterUntil(LocalTime.of(23, 30)))
+        // A board loaded at 07:00 and reused at 07:04 must still hold the train at 08:03.
+        val board = StationBoard.departures("Unibell", listOf(direct("3510", "Unibell" to "08:03", "Cape Town" to "08:45")))
+        assertTrue(LocalTime.parse(board.single().time) <= LocalTime.parse(StationBoard.counterUntil(LocalTime.of(7, 0))))
+        assertEquals(1, StationBoard.within(board, LocalTime.of(7, 4)).size)
+    }
+
+    @Test fun reusedBoardDropsTrainsThatHaveLeft() {
+        val board = StationBoard.departures("Unibell", listOf(
+            direct("3501", "Unibell" to "07:02", "Cape Town" to "07:44"),
+            direct("3503", "Unibell" to "07:20", "Cape Town" to "08:02")))
+        assertEquals(2, StationBoard.within(board, LocalTime.of(7, 0)).size)
+        assertEquals(listOf("3503"), StationBoard.within(board, LocalTime.of(7, 4)).map { it.train })
+        assertTrue(StationBoard.reusable(1_000L, 1_000L + StationBoard.REUSE_MILLIS - 1))
+        assertFalse(StationBoard.reusable(1_000L, 1_000L + StationBoard.REUSE_MILLIS))
+        assertFalse(StationBoard.reusable(5_000L, 1_000L))
+    }
 }
