@@ -32,6 +32,13 @@ data class PlannerState(val request: PlannerRequest?=null,val loading: Boolean=f
 
 /** Own request state. Comparing one provider never changes another provider's selected timetable. */
 class JourneyPlannerModel(app: Application): AndroidViewModel(app) {
+    private companion object {
+        /** A normal search previews the nearest routes and stop pairs; a full day checks every supported match. */
+        const val PREVIEW_ROUTES=6
+        const val PREVIEW_STOP_PAIRS=3
+        const val ALL_DAY_ROUTES=24
+        const val ALL_DAY_STOP_PAIRS=8
+    }
     private val trains=TrainRepository(app)
     private val buses=BusRepository(app)
     private val walking=WalkingRepository(app)
@@ -48,12 +55,17 @@ class JourneyPlannerModel(app: Application): AndroidViewModel(app) {
                 require(request.from.point.valid && request.to.point.valid && request.services.isNotEmpty())
                 require(request.from!=request.to && request.maxWalkMeters in 500..5000)
                 LocalDate.parse(request.date);LocalTime.parse(request.time)
-                for(service in TransportService.values().filter { it in request.services }) {
-                    currentCoroutineContext().ensureActive()
-                    mutable.update { it.copy(progress="Finding ${service.title} routes…") }
-                    val section=try { if(service==TransportService.PRASA) rail(request,train) else bus(request,service) }
-                    catch(e: Exception) { if(e is CancellationException) throw e;PlannerSection(service,issue="${service.title} could not be checked. Retry or open its published timetable. Any saved results retain their original dates.") }
-                    mutable.update { it.copy(sections=it.sections+(service to section)) }
+                // Operators load side by side; each section appears as soon as its own operator finishes.
+                val pending=MutableStateFlow(TransportService.values().filter { it in request.services }.toSet())
+                coroutineScope {
+                    for(service in pending.value) launch {
+                        mutable.update { it.copy(progress="Finding ${pending.value.joinToString(", ") { s -> s.title }} routes…") }
+                        val section=try { if(service==TransportService.PRASA) rail(request,train) else bus(request,service) }
+                        catch(e: Exception) { if(e is CancellationException) throw e;PlannerSection(service,issue="${service.title} could not be checked. Retry or open its published timetable. Any saved results retain their original dates.") }
+                        pending.update { it-service }
+                        mutable.update { it.copy(sections=it.sections+(service to section),
+                            progress=if(pending.value.isEmpty()) "" else "Still checking ${pending.value.joinToString(", ") { s -> s.title }}…") }
+                    }
                 }
             } catch(e: Exception) { if(e is CancellationException) throw e;mutable.update { it.copy(error="Choose different mapped places and a valid date/time.") } }
             finally { if(isActive) mutable.update { it.copy(loading=false,progress="") } }
@@ -128,13 +140,14 @@ class JourneyPlannerModel(app: Application): AndroidViewModel(app) {
         val after=if(r.allDay) "00:00" else r.time
         val requestAt=JourneyComparison.requestedAt(r.date,after)
         val options=mutableListOf<PlannerOption>();var failed=0
-        for(route in routes.take(6)) {
+        val routeCap=if(r.allDay) ALL_DAY_ROUTES else PREVIEW_ROUTES
+        for(route in routes.take(routeCap)) {
             currentCoroutineContext().ensureActive()
             val pair=try { buses.timetable(service,route,day) } catch(e: Exception) { if(e is CancellationException) throw e;failed++;continue }
             val journeys=withContext(Dispatchers.Default) { BusDiscovery.journeys(pair.first,snapshot,fromPoint,toPoint,date,after,extras.busStopLinks,r.maxWalkMeters.toDouble(),Int.MAX_VALUE) }
             val combinations=journeys.groupBy { it.board!!.id to it.alight!!.id }.entries.sortedBy { (_,v) ->
                 NearbySuggestions.distance(fromPoint,v.first().board!!.point)+NearbySuggestions.distance(toPoint,v.first().alight!!.point)
-            }.take(3)
+            }.take(if(r.allDay) ALL_DAY_STOP_PAIRS else PREVIEW_STOP_PAIRS)
             for((_,trips) in combinations) {
                 val first=trips.first()
                 fun endpoint(stop: BusStopPoint)=WalkEndpoint("bus:${service.name}:${stop.id}",stop.name,stop.point)
@@ -205,8 +218,8 @@ class JourneyPlannerModel(app: Application): AndroidViewModel(app) {
             return PlannerSection(service,rank(choices,r),issue=issue,searchedRoutes=routesNearBoth.size,
                 candidates=if(choices.isEmpty()) timed.ifEmpty { candidates } else emptyList())
         }
-        val note=buildList { if(routes.size>6) add("Checked 6 of ${routes.size} candidate routes; narrow the stops for wider coverage.");if(failed>0) add("$failed timetable checks failed.");add("Direct trips only; bus transfers are not searched.") }.joinToString(" ")
-        return PlannerSection(service,rank(options,r),if(options.isEmpty()) (if(r.allDay) "No supported trips were returned for this date. Missing data does not prove there is no service. $note" else "No supported published trip you can catch was found after ${r.time}. $note") else note,routes.take(6).size)
+        val note=buildList { if(routes.size>routeCap) add("Checked $routeCap of ${routes.size} candidate routes; narrow the stops for wider coverage.");if(failed>0) add("$failed timetable checks failed.");add("Direct trips only; bus transfers are not searched.") }.joinToString(" ")
+        return PlannerSection(service,rank(options,r),if(options.isEmpty()) (if(r.allDay) "No supported trips were returned for this date. Missing data does not prove there is no service. $note" else "No supported published trip you can catch was found after ${r.time}. $note") else note,routes.take(routeCap).size)
     }
     private fun rank(options: List<PlannerOption>, request: PlannerRequest): List<PlannerOption> {
         val unique=options.distinctBy { it.id }

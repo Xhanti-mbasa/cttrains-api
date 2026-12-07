@@ -99,6 +99,8 @@ fun LabPlanScreen(
     var timeMode by rememberSaveable { mutableStateOf("auto") }
     val allDay = timeMode == "all"
     var visibleCount by remember(result.request) { mutableIntStateOf(24) }
+    var closedSections by remember(result.request) { mutableStateOf(emptySet<TransportService>()) }
+    var sectionCounts by remember(result.request) { mutableStateOf(emptyMap<TransportService, Int>()) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     var consent by remember { mutableStateOf(false) }
@@ -257,8 +259,12 @@ fun LabPlanScreen(
         }
         val fastest = all.filter { !allDay }.filter { it.estimate.totalMinutes != null }.minByOrNull { it.estimate.totalMinutes!! }?.id
         fun hasDeparted(option: PlannerOption) = (option.busTiming != null || option.goldenReference?.boardingTimePublished != false) && option.estimate.departureAt <= now
-        if (allDay) {
-            val chronological = all.sortedWith(compareBy<PlannerOption> { it.estimate.departureAt }.thenBy { it.id })
+        val comparison = compareOperators(all, ModeOrder)
+        if (comparison.comparable && !result.loading) item(key = "compare") { OperatorCompareCard(comparison, allDay) }
+        val byDeparture = compareBy<PlannerOption> { it.estimate.departureAt }.thenBy { it.id }
+        val daySections = ModeOrder.mapNotNull { service -> byService[service]?.takeIf { it.isNotEmpty() }?.let { service to it.sortedWith(byDeparture) } }
+        if (allDay && daySections.size <= 1) {
+            val chronological = all.sortedWith(byDeparture)
             items(chronological.take(visibleCount), key = { it.id }) { option ->
                 OptionCard(option, request?.from, false, past = hasDeparted(option), allDay = true) { onOpenTrip(option) }
             }
@@ -266,6 +272,30 @@ fun LabPlanScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     LabPrimaryButton("Show all times (${chronological.size})", { visibleCount = Int.MAX_VALUE }, Modifier.fillMaxWidth().testTag("lab-all-times"))
                     LabSecondaryButton("Show 24 more", { visibleCount += 24 }, Modifier.fillMaxWidth().testTag("lab-more-departures"))
+                }
+            }
+        } else if (allDay) {
+            // A full day with several operators: one collapsible section each, so operators never interleave.
+            daySections.forEach { (service, trips) ->
+                val open = service !in closedSections
+                val shown = sectionCounts[service] ?: 12
+                item(key = "day-${service.name}") {
+                    DaySectionHeader(service, trips.size, trips.first().estimate.departureAt, trips.last().estimate.departureAt, open) {
+                        closedSections = if (open) closedSections + service else closedSections - service
+                    }
+                }
+                if (open) {
+                    items(trips.take(shown), key = { it.id }) { option ->
+                        OptionCard(option, request?.from, false, past = hasDeparted(option), allDay = true) { onOpenTrip(option) }
+                    }
+                    if (trips.size > shown) item(key = "day-more-${service.name}") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LabPrimaryButton("Show all ${service.labMode().label} times (${trips.size})", { sectionCounts = sectionCounts + (service to Int.MAX_VALUE) },
+                                Modifier.fillMaxWidth().testTag("lab-all-times-${service.name}"))
+                            LabSecondaryButton("Show 24 more", { sectionCounts = sectionCounts + (service to shown + 24) },
+                                Modifier.fillMaxWidth().testTag("lab-more-departures-${service.name}"))
+                        }
+                    }
                 }
             }
         }

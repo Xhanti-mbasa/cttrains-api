@@ -154,6 +154,8 @@ class BusRepository(context: Context) {
     }
     suspend fun timetable(service: TransportService,route: BusRouteDocument,day: String): Pair<BusTimetable,Boolean> {
         require(store.extras().beta.enabled(service))
+        // Published timetables change rarely and MyCiTi pages are ~9 MB: reuse a recent saved copy.
+        store.timetable(service,route.id,day)?.takeIf { it.route.url==route.url && TimetableReuse.fresh(it.fetchedAt,System.currentTimeMillis()) }?.let { return it to false }
         try { val result=providers.getValue(service).timetable(route,day);if(!store.extras().beta.enabled(service)) throw kotlinx.coroutines.CancellationException("Operator disabled");store.saveTimetable(result);return result to false }
         catch(e: Exception) { if(e is kotlinx.coroutines.CancellationException) throw e
             return store.timetable(service,route.id,day)?.let { it to true } ?: throw e }
