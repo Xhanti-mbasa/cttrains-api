@@ -51,13 +51,13 @@ private enum class LabPlace(val route: String, val title: String, val icon: Imag
 
 /** Routes requested by the shared view models, mapped to the Lab place they belong to. */
 private fun placeOf(route: String): LabPlace = when {
-    route == "now" || route.startsWith("map") || route == "alerts" || route == "ride-departures" || route == "station" -> LabPlace.NOW
+    route == "now" || route.startsWith("map") || route == "alerts" || route == "ride-departures" || route == "station" || route == "radar" -> LabPlace.NOW
     route == "plan" || route == "trip" || route == "budget" -> LabPlace.PLAN
     else -> LabPlace.MINE
 }
 
 private val Titles = mapOf(
-    "alerts" to "Updates & delays", "budget" to "Fares & budget", "cards" to "Cards & rides", "buses" to "Buses · beta", "trips" to "Rides & safety trips",
+    "alerts" to "Updates & delays", "budget" to "Fares & budget", "cards" to "Cards & rides", "radar" to "Delay radar", "buses" to "Buses · beta", "trips" to "Rides & safety trips",
     "places" to "Your places", "upcoming" to "Saved trips & reminders", "settings" to "Privacy & data", "developer" to "Developer options",
     "whatsapp" to "WhatsApp updates", "community" to "Community", "directions" to "Directions", "app-updates" to "App updates",
     "ride-departures" to "Your ride", "widgets" to "Widgets & cards", "trip" to "Trip", "station" to "Trains at a station",
@@ -215,7 +215,7 @@ fun LabApp(state: TrainState, model: TrainViewModel) {
                     LabNowScreen(state, model, feature, features, smartState, smart, now,
                         onMap = { features.allMapStops(); push("map") }, onPlan = { go("plan") }, onAlerts = { push("alerts") },
                         onPlaces = { push("places") }, onSettings = { push("settings") },
-                        board = boardState, boardModel = stationBoard, onStation = { push("station") })
+                        board = boardState, boardModel = stationBoard, onStation = { push("station") }, onRadar = { push("radar") })
                 }
                 composable("map") {
                     TransitMapScreen(state, model, onExpand = { push("map/fullscreen") }, onPlan = { go("plan") },
@@ -255,6 +255,7 @@ fun LabApp(state: TrainState, model: TrainViewModel) {
                 composable("places") { SavedAddressesScreen(state, model, feature, features) { go("plan") } }
                 composable("upcoming") { UpcomingScreen(state, model) }
                 composable("developer") { za.co.cttrains.app.developer.DeveloperScreen(developer, feature, features, model) { push("settings") } }
+                composable("radar") { LabRadarScreen(state, feature, now, onReport = { push("community") }, onNotices = { push("alerts") }) }
                 composable("budget") { BudgetScreen(state, model) { go("plan") } }
                 composable("cards") { za.co.cttrains.app.ui.cards.RiderCardsScreen(feature, features) }
                 composable("alerts") { AlertsScreen(state, model) }

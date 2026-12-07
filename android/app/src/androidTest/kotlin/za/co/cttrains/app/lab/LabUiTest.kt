@@ -56,6 +56,17 @@ class LabUiTest {
         UiScreenshots.save("lab-plan")
     }
 
+    @Test fun delayRadarOpensFromNow() {
+        app.onNodeWithTag("lab-tab-now").performClick()
+        scrollTo("lab-now", "lab-radar")
+        app.onNodeWithTag("lab-radar").performClick()
+        app.onNodeWithTag("lab-radar-screen").assertIsDisplayed()
+        app.onNodeWithTag("lab-radar-screen").performScrollToNode(hasTestTag("lab-radar-report"))
+        app.onNodeWithTag("lab-radar-report").assertIsDisplayed()
+        UiScreenshots.save("lab-radar")
+        app.onNodeWithTag("lab-back").performClick()
+    }
+
     @Test fun riderCardToolsAreOptInPerOperator() {
         app.onNodeWithTag("lab-tab-mine").performClick()
         scrollTo("lab-mine", "lab-mine-cards")

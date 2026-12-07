@@ -51,6 +51,7 @@ fun LabNowScreen(
     smartState: SmartCardsState, smart: SmartCardsModel, now: Long,
     onMap: () -> Unit, onPlan: () -> Unit, onAlerts: () -> Unit, onPlaces: () -> Unit, onSettings: () -> Unit,
     board: StationBoardState = StationBoardState(), boardModel: StationBoardModel? = null, onStation: () -> Unit = {},
+    onRadar: () -> Unit = {},
 ) {
     val c = LocalLab.current
     val context = LocalContext.current
@@ -86,6 +87,7 @@ fun LabNowScreen(
             }
         }
         item { AlertsStrip(state, now, onAlerts) }
+        item(key = "radar") { RadarStrip(radarSignals(state, feature, now), onRadar) }
         when {
             next != null -> item(key = "next-${next.id}") { NextPlanCard(next, now, onTrip = { model.openScheduled(next.id) },
                 onLater = { model.useRoute(SavedRoute(next.query.from, next.query.to)); onPlan() }) }
