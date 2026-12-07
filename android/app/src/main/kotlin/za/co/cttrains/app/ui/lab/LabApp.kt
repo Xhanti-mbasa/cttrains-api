@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import za.co.cttrains.app.FeatureViewModel
 import za.co.cttrains.app.SmartCardsModel
+import za.co.cttrains.app.TripChatModel
 import za.co.cttrains.app.TrainState
 import za.co.cttrains.app.TrainViewModel
 import za.co.cttrains.app.directions.DirectionsCompactBanner
@@ -52,7 +53,7 @@ private enum class LabPlace(val route: String, val title: String, val icon: Imag
 /** Routes requested by the shared view models, mapped to the Lab place they belong to. */
 private fun placeOf(route: String): LabPlace = when {
     route == "now" || route.startsWith("map") || route == "alerts" || route == "ride-departures" || route == "station" || route == "radar" -> LabPlace.NOW
-    route == "plan" || route == "trip" || route == "budget" -> LabPlace.PLAN
+    route in setOf("plan", "trip", "budget", "trip-chat", "chat-saved") -> LabPlace.PLAN
     else -> LabPlace.MINE
 }
 
@@ -60,6 +61,7 @@ private val Titles = mapOf(
     "alerts" to "Updates & delays", "budget" to "Fares & budget", "cards" to "Cards & rides", "radar" to "Delay radar", "buses" to "Buses · beta", "trips" to "Rides & safety trips",
     "places" to "Your places", "upcoming" to "Saved trips & reminders", "settings" to "Privacy & data", "developer" to "Developer options",
     "whatsapp" to "WhatsApp updates", "community" to "Community", "directions" to "Directions", "app-updates" to "App updates",
+    "trip-chat" to "Trip chat", "chat-saved" to "Saved options & itineraries",
     "ride-departures" to "Your ride", "widgets" to "Widgets & cards", "trip" to "Trip", "station" to "Trains at a station",
 )
 
@@ -80,9 +82,10 @@ fun LabApp(state: TrainState, model: TrainViewModel) {
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     // Activity-scoped so results survive moving between Plan and a trip's details.
     val planner: za.co.cttrains.app.JourneyPlannerModel = androidx.lifecycle.viewmodel.compose.viewModel()
+    val chat: TripChatModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val directions: za.co.cttrains.app.directions.DirectionsModel = androidx.lifecycle.viewmodel.compose.viewModel()
     var trip by remember { mutableStateOf<za.co.cttrains.app.PlannerOption?>(null) }
-    val plannerState by planner.state.collectAsStateWithLifecycle()
+    var tripRequest by remember { mutableStateOf<za.co.cttrains.app.PlannerRequest?>(null) }
     val stationBoard: za.co.cttrains.app.StationBoardModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val boardState by stationBoard.state.collectAsStateWithLifecycle()
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -141,7 +144,7 @@ fun LabApp(state: TrainState, model: TrainViewModel) {
     val fullMap = route == "map/fullscreen" || route == "directions/map"
     val policyActive = dev.policy.applies(za.co.cttrains.app.BuildConfig.VERSION_CODE.toLong(), now / 1000)
     val maintenance = za.co.cttrains.app.BuildConfig.ALLOW_REMOTE_MAINTENANCE && policyActive && dev.policy.maintenance
-    val screenKey = when { route == "now" || route.startsWith("map") -> "map"; route == "mine" -> "saved"; route == "trip" -> "plan"; route.startsWith("directions/") -> "directions"; else -> route }
+    val screenKey = when { route == "now" || route.startsWith("map") -> "map"; route == "mine" -> "saved"; route in setOf("trip", "trip-chat") -> "plan"; route.startsWith("directions/") -> "directions"; else -> route }
     val blocked = (maintenance && screenKey !in setOf("settings", "app-updates", "developer", "places")) || (dev.verified && screenKey in dev.disabled)
     LaunchedEffect(maintenance) {
         if (maintenance) {
@@ -232,11 +235,21 @@ fun LabApp(state: TrainState, model: TrainViewModel) {
                         model.useRoute(za.co.cttrains.core.SavedRoute(from, to)); model.refreshPlanDate(); go("plan")
                     }
                 }
-                composable("plan") { LabPlanScreen(state, model, feature, features, planner) { option -> trip = option; push("trip") } }
+                composable("plan") {
+                    LabPlanScreen(state, model, feature, features, planner, onChat = { push("trip-chat") }) { option ->
+                        trip = option; tripRequest = planner.state.value.request; push("trip")
+                    }
+                }
+                composable("trip-chat") {
+                    LabTripChat(chat, planner, state, model, feature, features, onOpen = { option, request ->
+                        trip = option; tripRequest = request; push("trip")
+                    }, onCollection = { push("chat-saved") })
+                }
+                composable("chat-saved") { LabChatCollection(chat) }
                 composable("trip") {
                     val option = trip
                     if (option == null) LaunchedEffect(Unit) { navigation.popBackStack() }
-                    else LabTripScreen(option, plannerState.request?.from, plannerState.request?.to, state, model, feature, features, directions,
+                    else LabTripScreen(option, tripRequest?.from, tripRequest?.to, state, model, feature, features, directions,
                         onMap = {
                             if (option.rail != null) { features.showTrainMap(); features.usePlannedWalks(option.walks)
                                 model.presentPlannedJourney(option.query!!, option.rail, option.fetchedAt, option.cached, null, option.sourceId, false) }

@@ -7,15 +7,25 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import za.co.cttrains.app.data.*
 import za.co.cttrains.core.*
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 
 data class PlannerRequest(val from: WalkEndpoint,val to: WalkEndpoint,val date: String,val time: String,val services: Set<TransportService>,val walking: Boolean,val maxWalkMeters: Int=1500,
-    val boardingStation: String?=null,val arrivalStation: String?=null,val allDay: Boolean=false,val nextAvailable: Boolean=false)
+    val boardingStation: String?=null,val arrivalStation: String?=null,val allDay: Boolean=false,val nextAvailable: Boolean=false,
+    val arriveBy: Long?=null,val earliestStart: Long?=null)
 data class PlannerOption(val id: String,val service: TransportService,val query: SearchQuery?,val rail: Journey?,val bus: BusJourney?,val walks: List<WalkingLeg>,val estimate: TripEstimate,val fares: List<RouteFare>,val fetchedAt: Long,val cached: Boolean,val notice: String="",val sourceId: String="cttrains-web",val goldenReference: GoldenDeparture?=null,val busTiming: BusStopTiming?=null) {
     val board get()=busTiming?.board?.label ?: rail?.legs?.first()?.departure?.name ?: bus!!.departure.name
     val alight get()=busTiming?.alight?.label ?: rail?.legs?.last()?.arrival?.name ?: bus!!.arrival.name
     val rideMinutes get()=busTiming?.minutes ?: rail?.durationMinutes ?: bus!!.minutes
+
+    fun accessMinutes(from: WalkEndpoint?): Int? =
+        if (service == TransportService.PRASA && from?.id?.startsWith("station:") == true && stationKey(from.label) == stationKey(board)) 0
+        else if (from != null && (from.point == busTiming?.board?.point || from.point == bus?.board?.point)) 0
+        else walks.firstOrNull { it.from == from }?.minutes
+
+    fun leaveAt(from: WalkEndpoint?): Long? =
+        accessMinutes(from)?.let { estimate.departureAt - (it + if (busTiming != null) 3 else 5) * 60_000L }
 }
 data class GoldenTimetableCandidate(val timetable: BusTimetable,val cached: Boolean,val matches: List<GoldenDeparture>) {
     val departures get() = matches.map { it.journey }
@@ -60,8 +70,7 @@ class JourneyPlannerModel(app: Application): AndroidViewModel(app) {
                 coroutineScope {
                     for(service in pending.value) launch {
                         mutable.update { it.copy(progress="Finding ${pending.value.joinToString(", ") { s -> s.title }} routes…") }
-                        val section=try { if(service==TransportService.PRASA) rail(request,train) else bus(request,service) }
-                        catch(e: Exception) { if(e is CancellationException) throw e;PlannerSection(service,issue="${service.title} could not be checked. Retry or open its published timetable. Any saved results retain their original dates.") }
+                        val section=checkService(request, train, service) { status -> mutable.update { it.copy(progress=status) } }
                         pending.update { it-service }
                         mutable.update { it.copy(sections=it.sections+(service to section),
                             progress=if(pending.value.isEmpty()) "" else "Still checking ${pending.value.joinToString(", ") { s -> s.title }}…") }
@@ -71,6 +80,19 @@ class JourneyPlannerModel(app: Application): AndroidViewModel(app) {
             finally { if(isActive) mutable.update { it.copy(loading=false,progress="") } }
         }
     }
+    suspend fun compare(request: PlannerRequest, train: TrainState): List<PlannerSection> = coroutineScope {
+        request.services.map { service -> async { checkService(request, train, service) {} } }.awaitAll()
+    }
+
+    private suspend fun checkService(request: PlannerRequest, train: TrainState, service: TransportService, progress: (String) -> Unit): PlannerSection =
+        try {
+            if (service == TransportService.PRASA) rail(request, train, progress) else bus(request, service, progress)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            PlannerSection(service, issue = "${service.title} could not be checked. Retry or open its published timetable. Any saved results retain their original dates.")
+        }
+
     private suspend fun walks(request: PlannerRequest,a: WalkEndpoint,b: WalkEndpoint): Triple<List<WalkingLeg>,Pair<Int?,Int?>,Boolean> {
         val legs=mutableListOf<WalkingLeg>();var cached=false
         suspend fun leg(from: WalkEndpoint,to: WalkEndpoint): Int? {
@@ -84,7 +106,7 @@ class JourneyPlannerModel(app: Application): AndroidViewModel(app) {
         }
         return Triple(legs,leg(request.from,a) to leg(b,request.to),cached)
     }
-    private suspend fun rail(r: PlannerRequest,train: TrainState): PlannerSection {
+    private suspend fun rail(r: PlannerRequest,train: TrainState, progress: (String) -> Unit): PlannerSection {
         val origins=StationChoices.candidates(r.from,train.stations,train.catalog.stations,r.maxWalkMeters,r.boardingStation)
         val destinations=StationChoices.candidates(r.to,train.stations,train.catalog.stations,r.maxWalkMeters,r.arrivalStation)
         if(origins.isEmpty() || destinations.isEmpty()) {
@@ -93,10 +115,11 @@ class JourneyPlannerModel(app: Application): AndroidViewModel(app) {
                 else "No mapped train station within ${r.maxWalkMeters} m of ${if(origins.isEmpty()) "your start" else "your destination"}. Choose another stop or increase the walking limit.")
         }
         val requested=JourneyComparison.requestedAt(r.date,if(r.allDay) "00:00" else r.time)
+        val deadline = r.arriveBy?.let { Instant.ofEpochMilli(it).atZone(CapeTownZone).toLocalTime().toString() }
         val options=mutableListOf<PlannerOption>();var checked=0;var failed=0;var ruleIssue: String?=null;var partial=false
         for(a in origins) for(b in destinations) {
             if(stationKey(a.name)==stationKey(b.name)) continue
-            val minute=LocalTime.parse(if(r.allDay) "03:00" else r.time).toSecondOfDay()/60
+            val minute=LocalTime.parse(if(r.allDay && deadline == null) RailDay.FIRST_SLOT else r.time).toSecondOfDay()/60
             val sourceTime=LocalTime.of((minute/15*15).coerceAtLeast(180)/60,(minute/15*15).coerceAtLeast(180)%60).toString()
             val q=SearchQuery(a.name,b.name,r.date,sourceTime)
             val error=TravelRules.validationError(q,train.catalog,LocalDate.now(CapeTownZone))
@@ -104,7 +127,7 @@ class JourneyPlannerModel(app: Application): AndroidViewModel(app) {
             // Penelope: the source returns four trains per answer, so page from the first train to the last.
             val result=try {
                 if(r.allDay) {
-                    val day=trains.searchDay(a.name,b.name,r.date,train.preferences.sourceId) { page -> mutable.update { it.copy(progress="Penelope · ${a.name} → ${b.name} · page $page") } }
+                    val day=trains.searchDay(a.name,b.name,r.date,train.preferences.sourceId, start=sourceTime, until=deadline) { page -> progress("Penelope · ${a.name} → ${b.name} · page $page") }
                     if(!day.complete) partial=true
                     SearchResult(CachedSearch(q,day.journeys,day.fetchedAt,day.fares,day.sourceId),day.offline)
                 } else trains.search(q,train.preferences.sourceId)
@@ -121,7 +144,7 @@ class JourneyPlannerModel(app: Application): AndroidViewModel(app) {
         }
         return PlannerSection(TransportService.PRASA,rank(options,r),if(options.isEmpty()) ruleIssue ?: if(failed>0) "Train schedules could not be checked for the selected stations. Try again or open CT Trains." else if(r.allDay) "No train journeys were returned for this date. Missing timetable coverage does not prove there is no service." else "No published train journey you can catch was found for these places and time." else if(failed>0) "Some station pairs could not be checked; this comparison is incomplete." else if(partial) "Penelope stopped after 30 pages for a station pair; later trains may be missing." else null,checked)
     }
-    private suspend fun bus(r: PlannerRequest,service: TransportService): PlannerSection {
+    private suspend fun bus(r: PlannerRequest,service: TransportService, progress: (String) -> Unit): PlannerSection {
         val extras=buses.store.extras()
         if(!extras.beta.enabled(service)) return PlannerSection(service,issue="Enable ${service.title} independently in Settings → Beta features.")
         val date=LocalDate.parse(r.date)
@@ -176,7 +199,7 @@ class JourneyPlannerModel(app: Application): AndroidViewModel(app) {
             for(corridor in routesNearBoth) {
                 val route=corridor.document
                 currentCoroutineContext().ensureActive()
-                mutable.update { it.copy(progress="Checking published timetable · ${route.title}") }
+                progress("Checking published timetable · ${route.title}")
                 val (timetable,cached)=try { buses.timetable(service,route,day) }
                     catch(e: Exception) { if(e is CancellationException) throw e;failed++;continue }
                 val departures=BusDiscovery.goldenMatches(timetable,origin,destination,date,after,corridor)
@@ -222,7 +245,13 @@ class JourneyPlannerModel(app: Application): AndroidViewModel(app) {
         return PlannerSection(service,rank(options,r),if(options.isEmpty()) (if(r.allDay) "No supported trips were returned for this date. Missing data does not prove there is no service. $note" else "No supported published trip you can catch was found after ${r.time}. $note") else note,routes.take(routeCap).size)
     }
     private fun rank(options: List<PlannerOption>, request: PlannerRequest): List<PlannerOption> {
-        val unique=options.distinctBy { it.id }
+        val unique=options.distinctBy { it.id }.filter { option ->
+            val start = request.earliestStart
+            val end = request.arriveBy
+            (start == null || option.leaveAt(request.from)?.let { it >= start } == true) &&
+                (end == null || option.estimate.arrivalAt?.let { it <= end } == true)
+        }
+        if (request.arriveBy != null) return unique.sortedByDescending { it.estimate.departureAt }.take(12)
         val byDeparture=compareBy<PlannerOption> { it.estimate.departureAt }.thenBy { it.estimate.arrivalAt ?: Long.MAX_VALUE }
         if(request.allDay) return unique.sortedWith(byDeparture)
         if(request.nextAvailable) return unique.sortedWith(byDeparture).take(12)

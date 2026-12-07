@@ -463,3 +463,9 @@ redis-server \
 ## License
 
 MIT — See LICENSE file for details
+
+## Android Trip chat
+
+Trip chat appears under **Plan → Ask Trip chat**. Deploy this API at the HTTPS base configured by the Android build's existing `CTTRAINS_TRANSIT_BASE_URL`. Set `GEMINI_API_KEY` in the API deployment's secret environment, then restart the API. Keep the key out of Android build settings and source control. The chat endpoint is `POST /mobile/v1/trip-chat`. `TRIP_CHAT_RPM` controls the total per-instance Gemini request limit (default 30 per minute), in addition to the per-IP limit.
+
+Use a rotated key if it has been shared. Android sends chat text to Gemini through the API. The app resolves places against the rider's choices and checks times through the existing transit and walking providers. MyCiTi and Golden Arrow timetable checks use the rider's individual beta settings. Saved chat options and itineraries are snapshots kept on the device.

@@ -50,6 +50,7 @@ fun LabMineScreen(
     val beta = feature.extras.beta
     val entries = listOf(
         MineEntry("upcoming", "Saved trips & reminders", if (upcoming == 0) "None upcoming" else "$upcoming upcoming", Icons.Outlined.NotificationsActive),
+        MineEntry("chat-saved", "Trip chat plans", "Saved options and itineraries", Icons.Outlined.BookmarkBorder),
         MineEntry("trips", "Rides & safety trips", if (rides == 0) "Caught and missed rides appear here" else "$rides recorded · correct any", Icons.Outlined.History),
         MineEntry("budget", "Fares & budget", "Source fares and your corrections", Icons.Outlined.Payments),
         MineEntry("cards", "Cards & rides · beta", listOfNotNull("MyCiTi".takeIf { beta.myCitiRider }, "Golden Arrow".takeIf { beta.goldenArrowRider }).joinToString().ifBlank { "Check a myconnect balance by tapping your card" }, Icons.Outlined.CreditCard),

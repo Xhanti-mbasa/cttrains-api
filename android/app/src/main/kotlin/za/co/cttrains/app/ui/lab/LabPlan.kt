@@ -55,15 +55,6 @@ internal fun TransportService.labMode() = when (this) {
     TransportService.GOLDEN_ARROW -> LabMode.GOLDEN_ARROW
 }
 
-/** Minutes walked from the trip's start to its first stop, when the walk was calculated. */
-internal fun PlannerOption.accessMinutes(from: WalkEndpoint?): Int? =
-    if (service == TransportService.PRASA && from?.id?.startsWith("station:") == true && stationKey(from.label) == stationKey(board)) 0
-    else if (busTiming != null && from?.point == busTiming.board.point) 0
-    else walks.firstOrNull { it.from == from }?.minutes
-
-internal fun PlannerOption.leaveAt(from: WalkEndpoint?): Long? =
-    accessMinutes(from)?.let { estimate.departureAt - (it + if (busTiming != null) 3 else 5) * 60_000L }
-
 /**
  * Plan: one search for every enabled service, using the same planner engine as the regular edition
  * (rail, MyCiTi and Golden Arrow sections, walking estimates, fares). Only the presentation is new.
@@ -71,7 +62,7 @@ internal fun PlannerOption.leaveAt(from: WalkEndpoint?): Long? =
 @Composable
 fun LabPlanScreen(
     state: TrainState, model: TrainViewModel, feature: FeatureState, features: FeatureViewModel,
-    planner: JourneyPlannerModel, onOpenTrip: (PlannerOption) -> Unit,
+    planner: JourneyPlannerModel, onChat: () -> Unit, onOpenTrip: (PlannerOption) -> Unit,
 ) {
     val c = LocalLab.current
     val result by planner.state.collectAsState()
@@ -156,6 +147,7 @@ fun LabPlanScreen(
     LazyColumn(Modifier.fillMaxSize().background(c.ground).testTag("lab-plan"), contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Text("Plan", style = LabType.title, color = c.ink, modifier = Modifier.semantics { heading() }) }
+        item { LabSecondaryButton("Ask Trip chat", onChat, Modifier.fillMaxWidth()) }
         item {
             Column(Modifier.fillMaxWidth().background(c.surface, LabCardShape).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -465,10 +457,10 @@ internal fun OptionCard(option: PlannerOption, from: WalkEndpoint?, fastest: Boo
 /** Where to: your places, current location, stations, stops and (optionally) addresses. */
 @Composable
 internal fun LabPlacePicker(state: TrainState, model: TrainViewModel, feature: FeatureState, features: FeatureViewModel, start: Boolean,
-                            onDismiss: () -> Unit, station: String? = null, onStation: () -> Unit = {}, onSelect: (WalkEndpoint) -> Unit) {
+                            onDismiss: () -> Unit, station: String? = null, onStation: () -> Unit = {}, initialQuery: String = "", onSelect: (WalkEndpoint) -> Unit) {
     val pick: (WalkEndpoint) -> Unit = { endpoint -> features.recordStop(endpoint); onSelect(endpoint) }
     val c = LocalLab.current
-    var query by remember { mutableStateOf("") }
+    var query by remember(initialQuery) { mutableStateOf(initialQuery) }
     var online by rememberSaveable { mutableStateOf(true) }
     var suggestions by remember { mutableStateOf<List<PlaceSuggestion>>(emptyList()) }
     var issue by remember { mutableStateOf<String?>(null) }

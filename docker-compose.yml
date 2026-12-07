@@ -10,6 +10,8 @@ services:
       RATE_LIMIT_RPM: ${RATE_LIMIT_RPM:-60}
       TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-0}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      TRIP_CHAT_RPM: ${TRIP_CHAT_RPM:-30}
       REDIS_URL: redis://:${REDIS_PASSWORD:-cttrains-dev}@redis:6379/0
     depends_on:
       redis:
