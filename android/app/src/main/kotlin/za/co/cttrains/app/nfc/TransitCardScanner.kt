@@ -46,7 +46,7 @@ class TransitCardScanner(context: Context) {
         if (!nfc.isEnabled) { _state.value = CardScanState.NfcOff; return }
         this.activity = activity
         if (_state.value !is CardScanState.Reading) _state.value = CardScanState.Waiting
-        val flags = NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_B or NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK
+        val flags = NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_B or NfcAdapter.FLAG_READER_NFC_F or NfcAdapter.FLAG_READER_NFC_V or NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK
         nfc.enableReaderMode(activity, ::onTag, flags, Bundle().apply { putInt(NfcAdapter.EXTRA_READER_PRESENCE_CHECK_DELAY, 250) })
     }
 
@@ -66,7 +66,7 @@ class TransitCardScanner(context: Context) {
     /** Called by Android on its NFC thread, so the blocking card exchange happens off the main thread. */
     private fun onTag(tag: Tag) {
         val isoDep = IsoDep.get(tag) ?: run {
-            _state.value = CardScanState.Done(CardReadResult.NotTransitCard("This card doesn't use the chip type MyCiTi cards use. Golden Arrow Gold Card reading is still being researched."))
+            _state.value = CardScanState.Done(CardReadResult.NotTransitCard("This card's chip (${chipType(tag)}) isn't one CT Trains can read yet. Golden Arrow Gold Card reading is still being researched."))
             return
         }
         _state.value = CardScanState.Reading
@@ -81,7 +81,22 @@ class TransitCardScanner(context: Context) {
         } finally {
             runCatching { isoDep.close() }
         }
-        _state.value = CardScanState.Done(result)
+        _state.value = CardScanState.Done(
+            if (result is CardReadResult.NotTransitCard) CardReadResult.NotTransitCard("${result.reason} Chip: ${chipType(tag)}.") else result)
+    }
+
+    /** Names the chip family from the technologies Android reports. Reads nothing from the card. */
+    private fun chipType(tag: Tag): String {
+        val techs = tag.techList.map { it.substringAfterLast('.') }.toSet()
+        return when {
+            "MifareClassic" in techs -> "MIFARE Classic"
+            "MifareUltralight" in techs -> "MIFARE Ultralight"
+            "IsoDep" in techs && "NfcA" in techs -> "ISO 14443-4 type A"
+            "IsoDep" in techs && "NfcB" in techs -> "ISO 14443-4 type B"
+            "NfcF" in techs -> "FeliCa"
+            "NfcV" in techs -> "ISO 15693"
+            else -> techs.sorted().joinToString().ifBlank { "unknown" }
+        }
     }
 
     private class IsoDepTransport(private val isoDep: IsoDep) : CardTransport {
