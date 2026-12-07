@@ -152,7 +152,7 @@ object TravelWidgets {
         child.setViewVisibility(R.id.widget_row_subtitle,if(compact) View.GONE else View.VISIBLE)
         if(compact) {
             val density=context.resources.displayMetrics.density
-            child.setViewPadding(R.id.widget_row_root,0,(4*density).toInt(),0,(4*density).toInt())
+            child.setViewPadding(R.id.widget_row_root,(10*density).toInt(),(4*density).toInt(),(10*density).toInt(),(4*density).toInt())
             child.setInt(R.id.widget_row_root,"setMinimumHeight",(48*density).toInt())
         }
         if (action != null) child.setOnClickPendingIntent(R.id.widget_row_root, action)
