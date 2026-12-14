@@ -36,7 +36,7 @@ jobs:
           cmdline-tools-version: 14742923
           packages: "platform-tools platforms;android-37.1 build-tools;35.0.0 build-tools;36.0.0"
           log-accepted-android-sdk-licenses: false
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
       - name: Regular edition still builds and passes core tests and lint
         run: ./gradlew :core:test :app:lintDebug :app:assembleDebug --no-daemon
       - name: Lab edition builds and passes lint
@@ -85,7 +85,7 @@ jobs:
           cmdline-tools-version: 14742923
           packages: "platform-tools platforms;android-37.1 build-tools;35.0.0 build-tools;36.0.0"
           log-accepted-android-sdk-licenses: false
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
       - name: Reclaim disk space for the Android emulator
         run: |
           sudo rm -rf -- /usr/share/dotnet /usr/local/.ghcup /opt/ghc
