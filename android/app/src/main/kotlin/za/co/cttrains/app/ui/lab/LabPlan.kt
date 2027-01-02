@@ -34,6 +34,7 @@ import za.co.cttrains.app.scheduling.notificationsAllowed
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
+import za.co.cttrains.app.ExtraLeg
 import za.co.cttrains.app.FeatureState
 import za.co.cttrains.app.FeatureViewModel
 import za.co.cttrains.app.JourneyPlannerModel
@@ -62,10 +63,16 @@ internal fun TransportService.labMode() = when (this) {
 @Composable
 fun LabPlanScreen(
     state: TrainState, model: TrainViewModel, feature: FeatureState, features: FeatureViewModel,
-    planner: JourneyPlannerModel, onChat: () -> Unit, onOpenTrip: (PlannerOption) -> Unit,
+    planner: JourneyPlannerModel, onChat: () -> Unit, onOpenTrip: (PlannerOption, PlannerRequest?) -> Unit,
 ) {
     val c = LocalLab.current
     val result by planner.state.collectAsState()
+    val extraLegs by planner.extraLegs.collectAsState()
+    val chain by planner.chain.collectAsState()
+    var legPicker by remember { mutableStateOf<Int?>(null) }
+    fun editLeg(index: Int, change: (ExtraLeg) -> ExtraLeg) {
+        planner.extraLegs.value = planner.extraLegs.value.mapIndexed { i, leg -> if (i == index) change(leg) else leg }
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val remindersUntil by remember(context) { BusStopReminders.activeUntil(context) }.collectAsState(initial = 0L)
@@ -128,9 +135,26 @@ fun LabPlanScreen(
     val localNow = Instant.ofEpochMilli(now).atZone(CapeTownZone)
     val today = localNow.toLocalDate().toString()
     val currentTime = if (state.date == today) localNow.toLocalTime().withSecond(0).withNano(0) else LocalTime.MIDNIGHT
-    val canSearch = from != null && to != null && from != to && services.isNotEmpty() && !result.loading
+    // One request per leg when stops were added; null until every added stop has a place.
+    fun chainRequests(): List<PlannerRequest>? {
+        if (from == null || to == null || extraLegs.isEmpty()) return null
+        var previous: WalkEndpoint = to
+        val first = PlannerRequest(from, to, state.date, "00:00", services, walking, 5000, board, arrive, allDay = true)
+        return listOf(first) + extraLegs.map { leg ->
+            val next = leg.to?.takeIf { it != previous } ?: return null
+            if (leg.services.isEmpty()) return null
+            PlannerRequest(previous, next, state.date, "00:00", leg.services, walking, 5000, allDay = true).also { previous = next }
+        }
+    }
+    val wantedChain = chainRequests()
+    LaunchedEffect(wantedChain) { if (chain.requests.isNotEmpty() && chain.requests != wantedChain) planner.clearChain() }
+    val canSearch = from != null && to != null && from != to && services.isNotEmpty() && !result.loading && !chain.loading &&
+        (extraLegs.isEmpty() || wantedChain != null)
     fun search(everyDeparture: Boolean = allDay) {
-        if (from != null && to != null) {
+        if (extraLegs.isNotEmpty()) {
+            chainRequests()?.let { planner.findChain(it, model.state.value) }
+        } else if (from != null && to != null) {
+            planner.clearChain()
             model.refreshPlanDate()
             val current = model.state.value
             val clock = java.time.LocalDateTime.now(CapeTownZone)
@@ -202,7 +226,38 @@ fun LabPlanScreen(
                     FilterChip(walking, { if (walking) walking = false else consent = true }, label = { Text(if (walking) "Walking times on" else "Walking times") },
                         leadingIcon = { Icon(Icons.AutoMirrored.Outlined.DirectionsWalk, null, Modifier.size(18.dp)) }, modifier = Modifier.heightIn(min = LabTouch))
                 }
-                LabPrimaryButton(if (result.loading) "Finding trips…" else "Find trips", { search() }, Modifier.fillMaxWidth().testTag("lab-plan-search"), enabled = canSearch)
+                extraLegs.forEachIndexed { index, leg ->
+                    val startsAt = (if (index == 0) to else extraLegs[index - 1].to)?.label
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PlaceField(startsAt?.let { "Then from $it to" } ?: "Then to", leg.to?.label, "Where next?",
+                            Modifier.testTag("lab-leg-to-$index").weight(1f)) { legPicker = index }
+                        IconButton({ planner.extraLegs.value = extraLegs.filterIndexed { i, _ -> i != index } }, Modifier.size(LabTouch)) {
+                            Icon(Icons.Outlined.Close, "Remove stop ${index + 1}", tint = c.ink)
+                        }
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ModeOrder.forEach { service ->
+                            val on = feature.extras.beta.enabled(service) || service == TransportService.PRASA
+                            FilterChip(selected = service in leg.services && on, onClick = {
+                                when {
+                                    !on -> enable = service
+                                    service !in leg.services -> editLeg(index) { it.copy(services = it.services + service) }
+                                    leg.services.size > 1 -> editLeg(index) { it.copy(services = it.services - service) }
+                                }
+                            }, label = { Text(if (on) service.labMode().label else "${service.labMode().label} · off") },
+                                modifier = Modifier.heightIn(min = LabTouch).testTag("lab-leg-$index-mode-${service.name}"))
+                        }
+                    }
+                }
+                if (extraLegs.size < 3) TextButton(
+                    onClick = { planner.extraLegs.value = extraLegs + ExtraLeg(services = setOf(TransportService.PRASA)) },
+                    modifier = Modifier.heightIn(min = LabTouch).testTag("lab-add-stop"),
+                ) {
+                    Icon(Icons.Outlined.Add, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Add a stop")
+                }
+                LabPrimaryButton(if (result.loading || chain.loading) "Finding trips…" else "Find trips", { search() }, Modifier.fillMaxWidth().testTag("lab-plan-search"), enabled = canSearch)
                 LabSecondaryButton("Penelope · $departureLabel ${if (state.date == today) "today" else "this day"}", { timeMode = "all"; search(everyDeparture = true) },
                     Modifier.fillMaxWidth().testTag("lab-plan-penelope"), enabled = canSearch)
             }
@@ -211,7 +266,11 @@ fun LabPlanScreen(
             Text("Penelope · All-day departures", style = LabType.bodyStrong, color = c.ink)
             Text("Published departures for the selected date, including past departures. Bus results cover direct trips where the timetable and route data support a match.", style = LabType.small, color = c.muted)
         }
-        if (request == null && !result.loading) {
+        if (extraLegs.isNotEmpty() && chain.requests.isNotEmpty()) {
+            chainResults(chain, chain.requests == wantedChain, if (allDay) null else if (timeMode == "depart") JourneyComparison.requestedAt(state.date, state.time)
+                else if (state.date == today) now else null, visibleCount, { visibleCount += 12 }, onOpenTrip)
+        }
+        if (request == null && chain.requests.isEmpty() && !result.loading) {
             if (state.preferences.routes.isNotEmpty()) {
                 item { LabSectionTitle("Your routes") }
                 items(state.preferences.routes.take(4), key = { "r-${it.from}-${it.to}" }) { route ->
@@ -259,7 +318,7 @@ fun LabPlanScreen(
         if (allDay && daySections.size <= 1) {
             val chronological = all.sortedWith(byDeparture)
             items(chronological.take(visibleCount), key = { it.id }) { option ->
-                OptionCard(option, request?.from, false, past = hasDeparted(option), allDay = true) { onOpenTrip(option) }
+                OptionCard(option, request?.from, false, past = hasDeparted(option), allDay = true) { onOpenTrip(option, null) }
             }
             if (chronological.size > visibleCount) item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -279,7 +338,7 @@ fun LabPlanScreen(
                 }
                 if (open) {
                     items(trips.take(shown), key = { it.id }) { option ->
-                        OptionCard(option, request?.from, false, past = hasDeparted(option), allDay = true) { onOpenTrip(option) }
+                        OptionCard(option, request?.from, false, past = hasDeparted(option), allDay = true) { onOpenTrip(option, null) }
                     }
                     if (trips.size > shown) item(key = "day-more-${service.name}") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -298,7 +357,7 @@ fun LabPlanScreen(
             if (!allDay) {
                 if (result.sections.size > 1) item(key = "h-${service.name}") { LabSectionTitle(service.labMode().label) }
                 items(options, key = { it.id }) { option ->
-                    OptionCard(option, request?.from, option.id == fastest, past = hasDeparted(option)) { onOpenTrip(option) }
+                    OptionCard(option, request?.from, option.id == fastest, past = hasDeparted(option)) { onOpenTrip(option, null) }
                 }
             }
             if (options.isEmpty()) item(key = "e-${service.name}") {
@@ -332,6 +391,12 @@ fun LabPlanScreen(
                 if (TransportService.PRASA in services && endpoint.id.startsWith("spot:") && chosen == null) stationPicker = start
             }
             picker = null
+        }
+    }
+    legPicker?.let { index ->
+        LabPlacePicker(state, model, feature, features, false, onDismiss = { legPicker = null }) { endpoint ->
+            editLeg(index) { it.copy(to = endpoint) }
+            legPicker = null
         }
     }
     stationPicker?.let { start ->

@@ -15,13 +15,13 @@ Without the Uber app installed, Android opens Uber's website or Play Store page.
 
 ## Configuration
 
-Optional: set the repository **Actions variable** `CTTRAINS_UBER_CLIENT_ID` to the app's public **Application ID** from the Uber developer dashboard. For local builds, use the same property in untracked `android/local.properties`. Never put the Uber **client secret** in this repository, the APK or a variable: it is not needed for the handoff.
+The build includes the CTTRAINS app's public **Application ID**. The repository **Actions variable** `CTTRAINS_UBER_CLIENT_ID` overrides it. For local builds, use the same property in untracked `android/local.properties`. Never put the Uber **client secret** in this repository, the APK or a variable: it is not needed for the handoff.
 
 Uber App Signatures entry for the production signing key (base64 SHA-1): `mz6KZZH2KswOnAeuluTMJOUXbLE=`. The Lab package needs its own entry if its key differs.
 
 ## Not yet available: estimates and booking in CT Trains
 
-Uber Riders API ride scopes require Uber's approval. The CTTRAINS app was created under the **Others** API suite and has no ride scopes. When Uber grants access:
+Uber Riders API ride scopes require Uber's approval. The CTTRAINS app was created under the **Others** API suite and has no ride scopes (checked 2027-01-02: a client-credentials token request returns `invalid_scope`). When Uber grants access:
 
 1. Keep the client secret on a backend (for example a route in `src/`), never in the app.
 2. Request only the scopes needed for estimates. Label estimates with their check time, and keep ride confirmation in Uber.

@@ -40,6 +40,11 @@ data class GoldenTimetableCandidate(val timetable: BusTimetable,val cached: Bool
 data class PlannerSection(val service: TransportService,val options: List<PlannerOption> = emptyList(),val issue: String?=null,val searchedRoutes: Int=0,val candidates: List<GoldenTimetableCandidate> = emptyList())
 data class PlannerState(val request: PlannerRequest?=null,val loading: Boolean=false,val progress: String="",val sections: Map<TransportService,PlannerSection> = emptyMap(),val error: String?=null)
 
+/** A further stop added to a plan. It starts where the leg before it ends. */
+data class ExtraLeg(val to: WalkEndpoint?=null,val services: Set<TransportService>)
+data class ChainState(val requests: List<PlannerRequest> = emptyList(),val loading: Boolean=false,val progress: String="",
+    val legs: List<List<PlannerSection>> = emptyList(),val error: String?=null)
+
 /** Own request state. Comparing one provider never changes another provider's selected timetable. */
 class JourneyPlannerModel(app: Application): AndroidViewModel(app) {
     private companion object {
@@ -55,7 +60,31 @@ class JourneyPlannerModel(app: Application): AndroidViewModel(app) {
     private val mutable=MutableStateFlow(PlannerState())
     val state=mutable.asStateFlow()
     private var job: Job?=null
+    /** Added stops live here so they survive opening a trip and coming back. */
+    val extraLegs=MutableStateFlow(listOf<ExtraLeg>())
+    private val chainMutable=MutableStateFlow(ChainState())
+    val chain=chainMutable.asStateFlow()
+    private var chainJob: Job?=null
     fun clear() { job?.cancel();mutable.value=PlannerState() }
+    fun clearChain() { chainJob?.cancel();chainMutable.value=ChainState() }
+
+    /** Each leg is an ordinary full-day (Penelope) search; the screen joins the results. */
+    fun findChain(requests: List<PlannerRequest>,train: TrainState) {
+        val old=chainJob;old?.cancel();clear()
+        chainJob=viewModelScope.launch {
+            old?.join()
+            chainMutable.value=ChainState(requests,loading=true)
+            try {
+                requests.forEachIndexed { i, request ->
+                    require(request.from.point.valid && request.to.point.valid && request.from!=request.to && request.services.isNotEmpty())
+                    chainMutable.update { it.copy(progress="Stop ${i+1} of ${requests.size} · ${request.from.label} → ${request.to.label}") }
+                    val sections=compare(request,train)
+                    chainMutable.update { it.copy(legs=it.legs+listOf(sections)) }
+                }
+            } catch(e: Exception) { if(e is CancellationException) throw e;chainMutable.update { it.copy(error="Choose a different place for each stop.") } }
+            finally { if(isActive) chainMutable.update { it.copy(loading=false,progress="") } }
+        }
+    }
     fun find(request: PlannerRequest,train: TrainState) {
         val old=job;old?.cancel()
         job=viewModelScope.launch {

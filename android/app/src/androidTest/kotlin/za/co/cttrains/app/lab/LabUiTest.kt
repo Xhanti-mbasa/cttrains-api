@@ -56,6 +56,18 @@ class LabUiTest {
         UiScreenshots.save("lab-plan")
     }
 
+    @Test fun aStopCanBeAddedAndRemovedFromAPlan() {
+        app.onNodeWithTag("lab-tab-plan").performClick()
+        scrollTo("lab-plan", "lab-add-stop")
+        app.onNodeWithTag("lab-add-stop").performClick()
+        scrollTo("lab-plan", "lab-leg-to-0")
+        app.onNodeWithTag("lab-leg-to-0").assertIsDisplayed()
+        app.onNodeWithTag("lab-leg-0-mode-PRASA").assertExists()
+        UiScreenshots.save("lab-plan-stop")
+        app.onNodeWithContentDescription("Remove stop 1").performClick()
+        app.onNodeWithTag("lab-leg-to-0").assertDoesNotExist()
+    }
+
     @Test fun delayRadarOpensFromNow() {
         app.onNodeWithTag("lab-tab-now").performClick()
         scrollTo("lab-now", "lab-radar")

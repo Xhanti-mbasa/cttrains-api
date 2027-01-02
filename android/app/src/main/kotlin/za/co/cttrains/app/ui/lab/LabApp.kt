@@ -236,8 +236,8 @@ fun LabApp(state: TrainState, model: TrainViewModel) {
                     }
                 }
                 composable("plan") {
-                    LabPlanScreen(state, model, feature, features, planner, onChat = { push("trip-chat") }) { option ->
-                        trip = option; tripRequest = planner.state.value.request; push("trip")
+                    LabPlanScreen(state, model, feature, features, planner, onChat = { push("trip-chat") }) { option, legRequest ->
+                        trip = option; tripRequest = legRequest ?: planner.state.value.request; push("trip")
                     }
                 }
                 composable("trip-chat") {
