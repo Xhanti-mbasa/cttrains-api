@@ -179,11 +179,20 @@ fun LabPlanScreen(
                         PlaceField("From", from?.label, "Where are you starting?", Modifier.testTag("lab-plan-from")) { picker = true }
                         PlaceField("To", to?.label, "Where are you going?", Modifier.testTag("lab-plan-to")) { picker = false }
                     }
-                    FilledTonalIconButton(onClick = {
-                        features.swapPlaces(); model.edit { it.copy(from = it.to, to = it.from) }
-                    }, Modifier.size(LabTouch), enabled = from != null || to != null,
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = c.chip, contentColor = c.ink)) {
-                        Icon(Icons.Outlined.SwapVert, "Swap start and destination")
+                    // Swap and add sit beside the fields, so the card is no taller than before.
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalIconButton(onClick = {
+                            features.swapPlaces(); model.edit { it.copy(from = it.to, to = it.from) }
+                        }, Modifier.size(LabTouch), enabled = from != null || to != null,
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = c.chip, contentColor = c.ink)) {
+                            Icon(Icons.Outlined.SwapVert, "Swap start and destination")
+                        }
+                        FilledTonalIconButton(
+                            onClick = { planner.extraLegs.value = extraLegs + ExtraLeg(services = setOf(TransportService.PRASA)) },
+                            modifier = Modifier.size(LabTouch).testTag("lab-add-stop"), enabled = extraLegs.size < 3,
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = c.chip, contentColor = c.ink)) {
+                            Icon(Icons.Outlined.Add, "Add a stop")
+                        }
                     }
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -248,14 +257,6 @@ fun LabPlanScreen(
                                 modifier = Modifier.heightIn(min = LabTouch).testTag("lab-leg-$index-mode-${service.name}"))
                         }
                     }
-                }
-                if (extraLegs.size < 3) TextButton(
-                    onClick = { planner.extraLegs.value = extraLegs + ExtraLeg(services = setOf(TransportService.PRASA)) },
-                    modifier = Modifier.heightIn(min = LabTouch).testTag("lab-add-stop"),
-                ) {
-                    Icon(Icons.Outlined.Add, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Add a stop")
                 }
                 LabPrimaryButton(if (result.loading || chain.loading) "Finding trips…" else "Find trips", { search() }, Modifier.fillMaxWidth().testTag("lab-plan-search"), enabled = canSearch)
                 LabSecondaryButton("Penelope · $departureLabel ${if (state.date == today) "today" else "this day"}", { timeMode = "all"; search(everyDeparture = true) },
